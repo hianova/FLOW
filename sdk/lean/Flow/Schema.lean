@@ -130,6 +130,18 @@ def CellLayout64.packed64 (name cTypeName : String) (unionMember : String := "")
     aligned64 := true
     unionMember := unionMember }
 
+/-- Standard 256-slot arena 64B header builder: `magic`, `version`, `total_cells` (`u32` × 3),
+    plus customizable `slot3Field` (`u32`), `4 × u64` body lanes, and trailing `2 × u64` pad. -/
+def CellLayout64.stdHeader64 (name cTypeName slot3Field : String)
+    (bodyU64Fields : List String) (unionMember : String := "hdr") : CellLayout64 :=
+  CellLayout64.packed64 name cTypeName unionMember
+    ([ ("magic", .u32, 1)
+     , ("version", .u32, 1)
+     , ("total_cells", .u32, 1)
+     , (slot3Field, .u32, 1)
+     ] ++ bodyU64Fields.map (fun s => (s, .u64, 1)) ++
+     [ ("pad", .u64, 2) ])
+
 private def disjointRegionPair (a b : SlotRegion) : Bool :=
   (a.baseSlot + a.count ≤ b.baseSlot) || (b.baseSlot + b.count ≤ a.baseSlot)
 

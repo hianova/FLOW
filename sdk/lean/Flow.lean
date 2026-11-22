@@ -1,8 +1,7 @@
 /-
-  FLOW v8.0.0 — Backward-Compatible Umbrella (`import Flow`)
-  ===========================================================
-  Re-exports `Flow.Sdk` (which itself imports `Flow.Math` + `Flow.Emit` + `Flow.Schema` +
-  `Flow.Morphism`). Consumers requiring only pure mathematics without IO or codegen
-  should `import Flow.Math` or specific `Flow.Core` / `Flow.Bundle` modules directly.
+  FLOW v9.0.0 — Backward-Compatible Layer 0 + Layer 1 Umbrella (`import Flow`)
+  ==============================================================================
+  Re-exports `Flow.Sdk` (Layer 0 `Flow.Math` + Layer 1 `Emit`/`Schema`/`Morphism`/
+  `Canonical`). Layer 2 paper formalizations live in `Flow.Paper` (`theory/`).
 -/
 import Flow.Sdk

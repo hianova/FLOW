@@ -1,9 +1,9 @@
 /-
-  Flow.Sdk — Engineering Toolchain Umbrella (`FLOW/sdk`)
-  ========================================================
-  Combines pure mathematics (`Flow.Math`) with engineering emitters & IR builders:
-    - `Flow.Emit`     : File IO emitters for `.flow` cells, arenas, and bundles
-    - `Flow.Schema`   : Full-512-bit C17/WGSL ABI generator + `.flow` bundle metadata
+  Flow.Sdk — Layer 1 Engineering Toolchain Umbrella (`FLOW/sdk`)
+  ================================================================
+  Combines Layer 0 domain-free math (`Flow.Math`) with Layer 1 engineering tools:
+    - `Flow.Emit`      : File IO emitters for `.flow` cells, arenas, and bundles
+    - `Flow.Schema`    : Full-512-bit C17/WGSL ABI generator + `stdHeader64`
     - `Flow.Morphism`  : QTT resource-typed (`linear` | `cartesian`) SSA `.fir` builder
     - `Flow.Canonical` : Shared algebraic `.linear` morphisms for scalar/lattice/unitary projection
 -/
