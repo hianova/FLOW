@@ -6,7 +6,7 @@
 
 namespace Flow
 
-def version  : String := "8.0.0"
+def version  : String := "9.0.0"
 def q16Shift : Nat    := 16
 def q16One   : Int    := 65536
 def maxQ16   : Int    := 0x7FFFFFFF -- Symmetric Q16.16 bound (±32,767.99998)

@@ -13,8 +13,10 @@ PREFIX ?= /usr/local
 
 CORE_DIR := core
 SDK_DIR := sdk
+THEORY_DIR := theory
 CORE_LEAN_DIR := $(CORE_DIR)/lean
 SDK_LEAN_DIR := $(SDK_DIR)/lean
+THEORY_LEAN_DIR := $(THEORY_DIR)/lean
 
 BUILD_DIR := build
 OLEAN_DIR := $(BUILD_DIR)/lean
@@ -32,26 +34,32 @@ SEARU_LIB_CFLAGS := -std=c17 -mgeneral-regs-only \
                     -fsanitize-trap=all \
                     -Wall -Wextra -Wpedantic -Wundef -Wmissing-prototypes -Werror -O2
 
-C_SOURCES := $(CORE_DIR)/flow_opt_params.h $(CORE_DIR)/flow.h $(CORE_DIR)/searu.h \
-             $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_io.h \
-             $(SDK_DIR)/searu_mc_gf2.h $(SDK_DIR)/flow_ir_synth.h $(SDK_DIR)/flow_cli.c \
-             tests/ir_schema_gate.c
+C_SOURCES := $(CORE_DIR)/flow_opt_params.h $(CORE_DIR)/flow.h $(CORE_DIR)/flow_cholesky_sdd.h \
+             $(CORE_DIR)/searu.h $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_ir.h \
+             $(SDK_DIR)/flow_ir_builder.h $(SDK_DIR)/flow_ir_io.h $(SDK_DIR)/flow_sha256.h \
+             $(SDK_DIR)/flow_sha256_io.h $(SDK_DIR)/searu_mc_gf2.h $(SDK_DIR)/flow_ir_synth.h \
+             $(SDK_DIR)/flow_cli.c tests/ir_schema_gate.c
 
-CORE_LEAN_NAMES := Core BitAlgebra Bundle GaugeBundle ProjectiveBundle YangMillsBundle ConstructiveQFT Interval LatticeBootstrap ColorGaugeBundle FermionBundle GravityBundle UnifiedBundle MolecularBundle Math
+CORE_LEAN_NAMES := Core BitAlgebra Bundle Interval FiniteSum CholeskySDD Math
 SDK_LEAN_NAMES := Emit Schema Morphism Canonical Sdk
+THEORY_LEAN_NAMES := GaugeBundle ProjectiveBundle YangMillsBundle ConstructiveQFT LatticeBootstrap ColorGaugeBundle FermionBundle GravityBundle UnifiedBundle MolecularBundle Paper
 
 CORE_LEAN_SRCS := $(patsubst %,$(CORE_LEAN_DIR)/Flow/%.lean,$(CORE_LEAN_NAMES))
 SDK_LEAN_SRCS := $(patsubst %,$(SDK_LEAN_DIR)/Flow/%.lean,$(SDK_LEAN_NAMES))
-ALL_LEAN_SRCS := $(CORE_LEAN_SRCS) $(SDK_LEAN_SRCS) $(SDK_LEAN_DIR)/Flow.lean
+THEORY_LEAN_SRCS := $(patsubst %,$(THEORY_LEAN_DIR)/Flow/%.lean,$(THEORY_LEAN_NAMES))
+ALL_LEAN_SRCS := $(CORE_LEAN_SRCS) $(SDK_LEAN_SRCS) $(SDK_LEAN_DIR)/Flow.lean $(THEORY_LEAN_SRCS)
 
 CORE_OLEANS := $(patsubst %,$(OLEAN_DIR)/Flow/%.olean,$(CORE_LEAN_NAMES))
 SDK_OLEANS := $(patsubst %,$(OLEAN_DIR)/Flow/%.olean,$(SDK_LEAN_NAMES))
+THEORY_OLEANS := $(patsubst %,$(OLEAN_DIR)/Flow/%.olean,$(THEORY_LEAN_NAMES))
 FLOW_SUB_OLEANS := $(CORE_OLEANS) $(SDK_OLEANS)
 
 .DEFAULT_GOAL := all
-.PHONY: all ring0 self-opt test fmt fmt-check install uninstall clean
+.PHONY: all theory ring0 self-opt test fmt fmt-check install uninstall clean
 
 all: $(OLEAN_DIR)/Flow.olean $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/libflow_sdk.a $(BUILD_DIR)/flow
+
+theory: $(OLEAN_DIR)/Flow/Paper.olean
 
 $(BUILD_DIR):
 	@mkdir -p $(BUILD_DIR)
@@ -76,41 +84,52 @@ $(OLEAN_DIR)/Flow/BitAlgebra.olean: $(CORE_LEAN_DIR)/Flow/BitAlgebra.lean $(OLEA
 $(OLEAN_DIR)/Flow/Bundle.olean: $(CORE_LEAN_DIR)/Flow/Bundle.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
 	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
 
-$(OLEAN_DIR)/Flow/GaugeBundle.olean: $(CORE_LEAN_DIR)/Flow/GaugeBundle.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
+$(OLEAN_DIR)/Flow/GaugeBundle.olean: $(THEORY_LEAN_DIR)/Flow/GaugeBundle.lean $(OLEAN_DIR)/Flow/Core.olean $(OLEAN_DIR)/Flow/FiniteSum.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
 
-$(OLEAN_DIR)/Flow/ProjectiveBundle.olean: $(CORE_LEAN_DIR)/Flow/ProjectiveBundle.lean $(OLEAN_DIR)/Flow/GaugeBundle.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
+$(OLEAN_DIR)/Flow/ProjectiveBundle.olean: $(THEORY_LEAN_DIR)/Flow/ProjectiveBundle.lean $(OLEAN_DIR)/Flow/GaugeBundle.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
 
-$(OLEAN_DIR)/Flow/YangMillsBundle.olean: $(CORE_LEAN_DIR)/Flow/YangMillsBundle.lean $(OLEAN_DIR)/Flow/ProjectiveBundle.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
+$(OLEAN_DIR)/Flow/YangMillsBundle.olean: $(THEORY_LEAN_DIR)/Flow/YangMillsBundle.lean $(OLEAN_DIR)/Flow/ProjectiveBundle.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
 
-$(OLEAN_DIR)/Flow/ConstructiveQFT.olean: $(CORE_LEAN_DIR)/Flow/ConstructiveQFT.lean $(OLEAN_DIR)/Flow/YangMillsBundle.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
+$(OLEAN_DIR)/Flow/ConstructiveQFT.olean: $(THEORY_LEAN_DIR)/Flow/ConstructiveQFT.lean $(OLEAN_DIR)/Flow/YangMillsBundle.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
 
 $(OLEAN_DIR)/Flow/Interval.olean: $(CORE_LEAN_DIR)/Flow/Interval.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
 	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
 
-$(OLEAN_DIR)/Flow/LatticeBootstrap.olean: $(CORE_LEAN_DIR)/Flow/LatticeBootstrap.lean $(OLEAN_DIR)/Flow/ConstructiveQFT.olean $(OLEAN_DIR)/Flow/Interval.olean | $(OLEAN_DIR)/Flow
+$(OLEAN_DIR)/Flow/FiniteSum.olean: $(CORE_LEAN_DIR)/Flow/FiniteSum.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
 	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
 
-$(OLEAN_DIR)/Flow/ColorGaugeBundle.olean: $(CORE_LEAN_DIR)/Flow/ColorGaugeBundle.lean $(OLEAN_DIR)/Flow/YangMillsBundle.olean | $(OLEAN_DIR)/Flow
+$(OLEAN_DIR)/Flow/CholeskySDD.olean: $(CORE_LEAN_DIR)/Flow/CholeskySDD.lean $(OLEAN_DIR)/Flow/FiniteSum.olean | $(OLEAN_DIR)/Flow
 	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
 
-$(OLEAN_DIR)/Flow/FermionBundle.olean: $(CORE_LEAN_DIR)/Flow/FermionBundle.lean $(OLEAN_DIR)/Flow/ColorGaugeBundle.olean | $(OLEAN_DIR)/Flow
+$(OLEAN_DIR)/Flow/LatticeBootstrap.olean: $(THEORY_LEAN_DIR)/Flow/LatticeBootstrap.lean $(OLEAN_DIR)/Flow/ConstructiveQFT.olean $(OLEAN_DIR)/Flow/Interval.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
+
+$(OLEAN_DIR)/Flow/ColorGaugeBundle.olean: $(THEORY_LEAN_DIR)/Flow/ColorGaugeBundle.lean $(OLEAN_DIR)/Flow/YangMillsBundle.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
+
+$(OLEAN_DIR)/Flow/FermionBundle.olean: $(THEORY_LEAN_DIR)/Flow/FermionBundle.lean $(OLEAN_DIR)/Flow/ColorGaugeBundle.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
+
+$(OLEAN_DIR)/Flow/GravityBundle.olean: $(THEORY_LEAN_DIR)/Flow/GravityBundle.lean $(OLEAN_DIR)/Flow/FermionBundle.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
+
+$(OLEAN_DIR)/Flow/UnifiedBundle.olean: $(THEORY_LEAN_DIR)/Flow/UnifiedBundle.lean $(OLEAN_DIR)/Flow/GravityBundle.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
+
+$(OLEAN_DIR)/Flow/MolecularBundle.olean: $(THEORY_LEAN_DIR)/Flow/MolecularBundle.lean $(OLEAN_DIR)/Flow/Bundle.olean $(OLEAN_DIR)/Flow/Interval.olean $(OLEAN_DIR)/Flow/ConstructiveQFT.olean $(OLEAN_DIR)/Flow/UnifiedBundle.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
+
+$(OLEAN_DIR)/Flow/Math.olean: $(CORE_LEAN_DIR)/Flow/Math.lean $(OLEAN_DIR)/Flow/Core.olean $(OLEAN_DIR)/Flow/BitAlgebra.olean $(OLEAN_DIR)/Flow/Bundle.olean $(OLEAN_DIR)/Flow/Interval.olean $(OLEAN_DIR)/Flow/FiniteSum.olean $(OLEAN_DIR)/Flow/CholeskySDD.olean | $(OLEAN_DIR)/Flow
 	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
 
-$(OLEAN_DIR)/Flow/GravityBundle.olean: $(CORE_LEAN_DIR)/Flow/GravityBundle.lean $(OLEAN_DIR)/Flow/FermionBundle.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
+# --- Layer 2 (`theory/lean`): Paper Bundles Backing Symbiotic_Duality_Paper.md ---
 
-$(OLEAN_DIR)/Flow/UnifiedBundle.olean: $(CORE_LEAN_DIR)/Flow/UnifiedBundle.lean $(OLEAN_DIR)/Flow/GravityBundle.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
-
-$(OLEAN_DIR)/Flow/MolecularBundle.olean: $(CORE_LEAN_DIR)/Flow/MolecularBundle.lean $(OLEAN_DIR)/Flow/Bundle.olean $(OLEAN_DIR)/Flow/Interval.olean $(OLEAN_DIR)/Flow/ConstructiveQFT.olean $(OLEAN_DIR)/Flow/UnifiedBundle.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
-
-$(OLEAN_DIR)/Flow/Math.olean: $(CORE_LEAN_DIR)/Flow/Math.lean $(OLEAN_DIR)/Flow/Core.olean $(OLEAN_DIR)/Flow/BitAlgebra.olean $(OLEAN_DIR)/Flow/Bundle.olean $(OLEAN_DIR)/Flow/GaugeBundle.olean $(OLEAN_DIR)/Flow/ProjectiveBundle.olean $(OLEAN_DIR)/Flow/YangMillsBundle.olean $(OLEAN_DIR)/Flow/ConstructiveQFT.olean $(OLEAN_DIR)/Flow/Interval.olean $(OLEAN_DIR)/Flow/LatticeBootstrap.olean $(OLEAN_DIR)/Flow/ColorGaugeBundle.olean $(OLEAN_DIR)/Flow/FermionBundle.olean $(OLEAN_DIR)/Flow/GravityBundle.olean $(OLEAN_DIR)/Flow/UnifiedBundle.olean $(OLEAN_DIR)/Flow/MolecularBundle.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
+$(OLEAN_DIR)/Flow/Paper.olean: $(THEORY_LEAN_DIR)/Flow/Paper.lean $(OLEAN_DIR)/Flow/Math.olean $(THEORY_OLEANS:$(OLEAN_DIR)/Flow/Paper.olean=) | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
 
 # --- Layer 1 (`sdk/lean`): Engineering Emitters, 512b Schema ABI & Morphism IR ---
 
@@ -200,7 +219,34 @@ $(BUILD_DIR)/libflow_sdk.a: $(BUILD_DIR)/searu_mc_gf2.o
 	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
 		(echo "ERROR: FPU/SIMD instruction emitted in libflow_sdk.a!" && objdump -d $@ && exit 1)
 
-ring0: $(BUILD_DIR)/flow_ring0.o $(BUILD_DIR)/searu_ring0.o $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/flow_ir_wire_ring0.o $(BUILD_DIR)/flow_ir_ring0.o $(BUILD_DIR)/libflow_sdk.a
+$(BUILD_DIR)/flow_cholesky_sdd_ring0.o: $(CORE_DIR)/flow_cholesky_sdd.h $(CORE_DIR)/flow.h $(CORE_DIR)/flow_opt_params.h | $(BUILD_DIR)
+	printf '#include "flow_cholesky_sdd.h"\nint flow_chol_probe(int n, const int64_t *A, const int64_t *L, int64_t *mu);\nint flow_chol_probe(int n, const int64_t *A, const int64_t *L, int64_t *mu) { return flow_cholesky_sdd_floor_i64(n, 64, A, L, mu); }\n' | \
+		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(CORE_DIR) -x c -c - -o $@
+	@test -z "$$(nm -u $@)" || (echo "ERROR: Undefined symbols in flow_cholesky_sdd_ring0.o:" && nm -u $@ && exit 1)
+	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
+		(echo "ERROR: Division or indirect jump/call emitted in flow_cholesky_sdd_ring0.o!" && objdump -d $@ && exit 1)
+	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
+		(echo "ERROR: FPU/SIMD instruction emitted in flow_cholesky_sdd_ring0.o!" && objdump -d $@ && exit 1)
+
+$(BUILD_DIR)/flow_ir_builder_ring0.o: $(SDK_DIR)/flow_ir_builder.h $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_wire.h $(CORE_DIR)/flow.h $(CORE_DIR)/flow_opt_params.h | $(BUILD_DIR)
+	printf '#include "flow_ir_builder.h"\nbool flow_builder_probe(flow_ir_builder_ws_t *ws, uint64_t c);\nbool flow_builder_probe(flow_ir_builder_ws_t *ws, uint64_t c) { flow_ir_builder_init(ws, "probe"); uint32_t v = flow_ir_emit_const(&ws->ir_prog, 16U, c, "c0"); ws->ir_prog.outputs[0] = v; ws->ir_prog.num_outputs = 1U; return flow_ir_builder_seal(ws); }\n' | \
+		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(CORE_DIR) -I$(SDK_DIR) -x c -c - -o $@
+	@test -z "$$(nm -u $@)" || (echo "ERROR: Undefined symbols in flow_ir_builder_ring0.o:" && nm -u $@ && exit 1)
+	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
+		(echo "ERROR: Division or indirect jump/call emitted in flow_ir_builder_ring0.o!" && objdump -d $@ && exit 1)
+	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
+		(echo "ERROR: FPU/SIMD instruction emitted in flow_ir_builder_ring0.o!" && objdump -d $@ && exit 1)
+
+$(BUILD_DIR)/flow_sha256_ring0.o: $(SDK_DIR)/flow_sha256.h | $(BUILD_DIR)
+	printf '#include "flow_sha256.h"\nvoid flow_sha_probe(const void *d, size_t len, char out[65]);\nvoid flow_sha_probe(const void *d, size_t len, char out[65]) { flow_sha256_bytes_hex(d, len, out); }\n' | \
+		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(SDK_DIR) -x c -c - -o $@
+	@test -z "$$(nm -u $@)" || (echo "ERROR: Undefined symbols in flow_sha256_ring0.o:" && nm -u $@ && exit 1)
+	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
+		(echo "ERROR: Division or indirect jump/call emitted in flow_sha256_ring0.o!" && objdump -d $@ && exit 1)
+	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
+		(echo "ERROR: FPU/SIMD instruction emitted in flow_sha256_ring0.o!" && objdump -d $@ && exit 1)
+
+ring0: $(BUILD_DIR)/flow_ring0.o $(BUILD_DIR)/searu_ring0.o $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/flow_cholesky_sdd_ring0.o $(BUILD_DIR)/flow_ir_wire_ring0.o $(BUILD_DIR)/flow_ir_ring0.o $(BUILD_DIR)/flow_ir_builder_ring0.o $(BUILD_DIR)/flow_sha256_ring0.o $(BUILD_DIR)/libflow_sdk.a
 	@rm -rf $(BUILD_DIR)/no_opt_probe && mkdir -p $(BUILD_DIR)/no_opt_probe && cp $(CORE_DIR)/flow.h $(BUILD_DIR)/no_opt_probe/
 	@if (cd $(BUILD_DIR)/no_opt_probe && printf '#include "flow.h"\n' | $(CC) -std=c17 -I. -x c -fsyntax-only - 2>/dev/null); then rm -rf $(BUILD_DIR)/no_opt_probe; echo "ERROR: flow.h silently compiled without flow_opt_params.h!" >&2; exit 1; fi
 	@rm -rf $(BUILD_DIR)/no_opt_probe
@@ -216,14 +262,16 @@ self-opt: $(BUILD_DIR)/flow
 	$(CLANG_FORMAT) -i $(CORE_DIR)/flow_opt_params.h
 	$(MAKE) test
 
-test: $(OLEAN_DIR)/Flow.olean ring0 $(BUILD_DIR)/flow
-	@echo "=== [Gate 0] Strict Layer Isolation (core vs sdk) & Anti-Domain-Laundering Gate ==="
-	@! grep -En 'IO\.|(:|→|->)[[:space:]]*IO\b|System\.FilePath|import Flow\.(Emit|Schema|Morphism|Canonical|Sdk)' $(CORE_LEAN_SRCS) || \
-		(echo "ERROR: IO or SDK import leaked into core/lean/!" >&2 && exit 1)
+test: all theory ring0
+	@echo "=== [Gate 0] Strict Layer Isolation (core vs sdk vs theory) & Anti-Domain-Laundering Gate ==="
+	@! grep -En 'IO\.|(:|→|->)[[:space:]]*IO\b|System\.FilePath|import Flow\.(Emit|Schema|Morphism|Canonical|Sdk|Paper|GaugeBundle|ProjectiveBundle|YangMillsBundle|ConstructiveQFT|LatticeBootstrap|ColorGaugeBundle|FermionBundle|GravityBundle|UnifiedBundle|MolecularBundle)' $(CORE_LEAN_SRCS) || \
+		(echo "ERROR: IO, SDK, or Theory bundle import leaked into core/lean/!" >&2 && exit 1)
+	@! grep -En 'import Flow\.(Paper|GaugeBundle|ProjectiveBundle|YangMillsBundle|ConstructiveQFT|LatticeBootstrap|ColorGaugeBundle|FermionBundle|GravityBundle|UnifiedBundle|MolecularBundle)' $(SDK_LEAN_SRCS) $(SDK_LEAN_DIR)/Flow.lean || \
+		(echo "ERROR: Theory paper bundle import leaked into sdk/lean/!" >&2 && exit 1)
 	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H|searu_mc|SEARU_MC' $(CORE_DIR)/*.h || \
 		(echo "ERROR: stdio, #ifdef SEARU_H, or MC synthesizer leaked into core/*.h!" >&2 && exit 1)
-	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H' $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_ir.h || \
-		(echo "ERROR: stdio or #ifdef SEARU_H leaked into sdk/flow_ir*.h!" >&2 && exit 1)
+	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H' $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_builder.h $(SDK_DIR)/flow_sha256.h || \
+		(echo "ERROR: stdio or #ifdef SEARU_H leaked into freestanding sdk headers!" >&2 && exit 1)
 	@! grep -En '#ifdef[[:space:]]+SEARU_H' $(SDK_DIR)/flow_ir_synth.h || \
 		(echo "ERROR: Order-dependent #ifdef SEARU_H guard leaked into sdk/flow_ir_synth.h!" >&2 && exit 1)
 	@! grep -Eiq '\b(Silicon|Quantum|Spatial|Market|TAIFEX|Sky130|Euv7|Sic800v|Flexbox|BeerLambert|Bloom|Hohfeld|Hume|Bilattice|Penumbra|straddle|posLots|netPnl|roundtripFriction|bidQ16|askQ16|maxQuote|kurtosis|contrast_ducking|GuardBatch|admitGuard)\b' $(CORE_LEAN_SRCS) $(SDK_LEAN_SRCS) $(CORE_DIR)/*.h $(SDK_DIR)/*.h $(SDK_DIR)/*.c || \
@@ -250,14 +298,14 @@ test: $(OLEAN_DIR)/Flow.olean ring0 $(BUILD_DIR)/flow
 	@echo "=== [Gate 4] Symbiotic Duality Executable Witness (Flow.Bundle SSOT) ==="
 	@LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --run docs/SymbioticDuality.lean
 	@echo "=== [Gate 5] leanchecker + 0-sorryAx Audit, Flow.Math, C++20/Ring-0 Schema & FLOW_IR Gate ==="
-	@for m in $(patsubst %,Flow.%,$(CORE_LEAN_NAMES) $(SDK_LEAN_NAMES)); do \
+	@for m in $(patsubst %,Flow.%,$(CORE_LEAN_NAMES) $(SDK_LEAN_NAMES) $(THEORY_LEAN_NAMES)); do \
 		LEAN_PATH=$(OLEAN_DIR) $(LEANCHECKER) $$m || exit 1; \
 	done
 	@awk 'index($$0,"sorry") && !index($$0,"sorryAx") {print "ERROR: sorry found in " FILENAME " at line " NR > "/dev/stderr"; bad=1} END {exit bad}' $(ALL_LEAN_SRCS)
 	@printf 'import Flow.Math\n#check @Flow.Bundle.symbiotic_duality_complete\n' | \
 		LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --stdin > /dev/null
 	@mkdir -p $(BUILD_DIR)/ir_gate
-	@python3 -c 'import glob, re; thms=[]; files=sorted(glob.glob("$(CORE_LEAN_DIR)/Flow/*.lean")+glob.glob("$(SDK_LEAN_DIR)/Flow/*.lean")); [ (ns:=[], [ (ns.append(m.group(1).split(".")) if (m:=re.match(r"^\s*namespace\s+(\S+)",l)) else (ns.pop() if (me:=re.match(r"^\s*end\s+(\S+)",l)) and ns and me.group(1)==".".join(ns[-1]) else (thms.append(".".join([x for xs in ns for x in xs]+[m2.group(1)])) if (m2:=re.match(r"^\s*theorem\s+(\S+)",l)) else None))) for l in open(p) ]) for p in files ]; assert len(thms) >= 50, f"Expected >=50 theorems, got {len(thms)}"; open("$(BUILD_DIR)/ir_gate/AxiomAuditFlow.lean","w").write("import Flow\n" + "".join(f"#print axioms {t}\n" for t in thms)); print(f"  [AUDIT] Collected {len(thms)} modular Flow core+sdk theorems for axiom verification")'
+	@python3 -c 'import glob, re; thms=[]; files=sorted(glob.glob("$(CORE_LEAN_DIR)/Flow/*.lean")+glob.glob("$(SDK_LEAN_DIR)/Flow/*.lean")+glob.glob("$(THEORY_LEAN_DIR)/Flow/*.lean")); [ (ns:=[], [ (ns.append(m.group(1).split(".")) if (m:=re.match(r"^\s*namespace\s+(\S+)",l)) else (ns.pop() if (me:=re.match(r"^\s*end\s+(\S+)",l)) and ns and me.group(1)==".".join(ns[-1]) else (thms.append(".".join([x for xs in ns for x in xs]+[m2.group(1)])) if (m2:=re.match(r"^\s*theorem\s+(\S+)",l)) else None))) for l in open(p) ]) for p in files ]; assert len(thms) >= 50, f"Expected >=50 theorems, got {len(thms)}"; open("$(BUILD_DIR)/ir_gate/AxiomAuditFlow.lean","w").write("import Flow\nimport Flow.Paper\n" + "".join(f"#print axioms {t}\n" for t in thms)); print(f"  [AUDIT] Collected {len(thms)} modular Flow core+sdk+theory theorems for axiom verification")'
 	@ax_f="$$(LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true $(BUILD_DIR)/ir_gate/AxiomAuditFlow.lean)" && \
 		! printf '%s\n' "$$ax_f" | grep -q 'sorryAx' || (echo "ERROR: sorryAx detected in Flow modules!" >&2 && exit 1)
 	@LEAN_PATH=$(OLEAN_DIR) $(LEAN) -DwarningAsError=true --run tests/ir_schema_gate.lean $(BUILD_DIR)/ir_gate
@@ -283,18 +331,18 @@ test: $(OLEAN_DIR)/Flow.olean ring0 $(BUILD_DIR)/flow
 	@./$(BUILD_DIR)/flow fir-synth $(BUILD_DIR)/ir_gate/synth_lut5.fir $(BUILD_DIR)/ir_gate/synth_lut5_opt.fir
 	@./$(BUILD_DIR)/flow fir-synth $(BUILD_DIR)/ir_gate/synth_quad_inv.fir $(BUILD_DIR)/ir_gate/synth_quad_a32.fir --name synth_quad_a32
 	@./$(BUILD_DIR)/flow fir-synth $(BUILD_DIR)/ir_gate/synth_quad_inv.fir $(BUILD_DIR)/ir_gate/synth_quad_d4.fir --name synth_quad_d4 --max-depth 2
-	@printf '#include "flow.h"\n#include "searu.h"\nint core_cpp20_probe(void) { return (int)sizeof(flow_cell) + (int)sizeof(searu_result); }\n' | \
+	@printf '#include "flow.h"\n#include "flow_cholesky_sdd.h"\n#include "searu.h"\nint core_cpp20_probe(void) { return (int)sizeof(flow_cell) + (int)sizeof(searu_result); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_core_probe.o
 	@printf '#include "flow_ir_wire.h"\nint wire_cpp20_probe(void) { return (int)FLOW_IR_WIRE_BYTES(23U, 5U, 4U, 18U, 0U); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(SDK_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_wire_probe.o
-	@printf '#include "flow_ir_synth.h"\n#include "flow_ir_io.h"\n#include "synth_arena_abi.h"\n#include "synth_bundle_abi.h"\nint sdk_cpp20_probe(void) { return (int)sizeof(synth_pkt_t) + (int)sizeof(synth_arena_t) + (int)sizeof(synth_bundle_abi_t) + (int)sizeof(flow_ir_prog_t) + (int)sizeof(flow_ir_synth_ws_t) + (int)sizeof(searu_mc_plan); }\n' | \
+	@printf '#include "flow_ir_synth.h"\n#include "flow_ir_builder.h"\n#include "flow_ir_io.h"\n#include "flow_sha256_io.h"\n#include "synth_arena_abi.h"\n#include "synth_bundle_abi.h"\nint sdk_cpp20_probe(void) { return (int)sizeof(synth_pkt_t) + (int)sizeof(synth_arena_t) + (int)sizeof(synth_bundle_abi_t) + (int)sizeof(flow_ir_prog_t) + (int)sizeof(flow_ir_builder_ws_t) + (int)sizeof(flow_ir_synth_ws_t) + (int)sizeof(flow_sha256_ctx_t) + (int)sizeof(searu_mc_plan); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -iquote $(SDK_DIR) -I$(BUILD_DIR)/ir_gate -c - -o $(BUILD_DIR)/ir_gate/cpp_sdk_probe.o
 	@$(CC) $(SEARU_LIB_CFLAGS) -fno-jump-tables -mstack-probe-size=65536 -DIR_GATE_DIR=\"$(BUILD_DIR)/ir_gate\" -I$(CORE_DIR) -I$(SDK_DIR) -I$(BUILD_DIR)/ir_gate -c tests/ir_schema_gate.c -o $(BUILD_DIR)/ir_gate/ir_test.o
 	@! objdump -d $(BUILD_DIR)/ir_gate/ir_test.o | grep -Eq '[[:space:]](blr|br|udiv|sdiv)[[:space:]]' || (echo "ERROR: Forbidden br/blr/div in flow_ir!" >&2 && exit 1)
 	@$(CC) $(SEARU_LIB_CFLAGS) $(BUILD_DIR)/ir_gate/ir_test.o -o $(BUILD_DIR)/ir_gate/ir_test
 	@$(BUILD_DIR)/ir_gate/ir_test
 	@echo "================================================================================"
-	@echo "   ALL FLOW v$(FLOW_VERSION) (CORE + SDK) VERIFICATION GATES PASSED"
+	@echo "   ALL FLOW v$(FLOW_VERSION) (CORE + SDK + THEORY) VERIFICATION GATES PASSED"
 	@echo "================================================================================"
 
 install: $(OLEAN_DIR)/Flow.olean $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/libflow_sdk.a $(BUILD_DIR)/flow
@@ -302,10 +350,14 @@ install: $(OLEAN_DIR)/Flow.olean $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/libflow_sd
 	install -m 755 $(BUILD_DIR)/flow $(DESTDIR)$(PREFIX)/bin/flow
 	install -m 644 $(CORE_DIR)/flow_opt_params.h $(DESTDIR)$(PREFIX)/include/flow/core/flow_opt_params.h
 	install -m 644 $(CORE_DIR)/flow.h $(DESTDIR)$(PREFIX)/include/flow/core/flow.h
+	install -m 644 $(CORE_DIR)/flow_cholesky_sdd.h $(DESTDIR)$(PREFIX)/include/flow/core/flow_cholesky_sdd.h
 	install -m 644 $(CORE_DIR)/searu.h $(DESTDIR)$(PREFIX)/include/flow/core/searu.h
 	install -m 644 $(SDK_DIR)/flow_ir_wire.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_ir_wire.h
 	install -m 644 $(SDK_DIR)/flow_ir.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_ir.h
+	install -m 644 $(SDK_DIR)/flow_ir_builder.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_ir_builder.h
 	install -m 644 $(SDK_DIR)/flow_ir_io.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_ir_io.h
+	install -m 644 $(SDK_DIR)/flow_sha256.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_sha256.h
+	install -m 644 $(SDK_DIR)/flow_sha256_io.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_sha256_io.h
 	install -m 644 $(SDK_DIR)/searu_mc_gf2.h $(DESTDIR)$(PREFIX)/include/flow/sdk/searu_mc_gf2.h
 	install -m 644 $(SDK_DIR)/flow_ir_synth.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_ir_synth.h
 	install -m 644 $(BUILD_DIR)/libsearu.a $(DESTDIR)$(PREFIX)/lib/flow/libsearu.a
