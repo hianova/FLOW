@@ -3,6 +3,10 @@
 #include "flow_ir.h"
 #include "flow_ir_io.h"
 #include "flow_ir_synth.h"
+#include "flow_ir_asm.h"
+#include "flow_ir_emit.h"
+#include "flow_schema.h"
+#include "flow_schema_emit.h"
 
 #include <ctype.h>
 #include <limits.h>
@@ -15,6 +19,11 @@ static flow_ir_prog_t g_synth_in;
 static flow_ir_prog_t g_synth_out;
 static uint8_t g_synth_buf[FLOW_IR_MAX_FILE_BYTES];
 static flow_ir_synth_ws_t g_synth_ws;
+static flow_arena_spec_t g_cli_arena;
+static flow_bundle_spec_t g_cli_spec;
+static flow_ir_asm_ctx_t g_cli_asm_ctx;
+static char g_cli_src[131072];
+static char g_cli_emit[262144];
 
 static void fmt_q16(int64_t v, char out[32]) {
     bool neg = (v < 0);
@@ -1832,6 +1841,233 @@ static int cmd_fir_synth(int argc, char **argv) {
     return 0;
 }
 
+static bool cli_read_text_file(const char *path, char *dst, size_t cap, size_t *out_len) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) {
+        return false;
+    }
+    size_t n = fread(dst, 1U, cap - 1U, fp);
+    bool at_eof = (fgetc(fp) == EOF);
+    fclose(fp);
+    if (!at_eof) {
+        return false;
+    }
+    dst[n] = '\0';
+    *out_len = n;
+    return true;
+}
+
+static bool cli_write_text_file(const char *path, const char *src, size_t len) {
+    if (strcmp(path, "-") == 0) {
+        size_t w = fwrite(src, 1U, len, stdout);
+        return w == len;
+    }
+    FILE *fp = fopen(path, "wb");
+    if (!fp) {
+        return false;
+    }
+    size_t w = fwrite(src, 1U, len, fp);
+    int rc = fclose(fp);
+    return (w == len) && (rc == 0);
+}
+
+static int cmd_schema(int argc, char **argv) {
+    if (argc < 4) {
+        fprintf(stderr, "Usage:\n  flow schema check <in.fspec>\n"
+                        "  flow schema hash <in.fspec>\n"
+                        "  flow schema emit <c17|wgsl|smt2|lean> <in.fspec> <out>\n");
+        return 2;
+    }
+    const char *sub = argv[2];
+    const char *in_path = (strcmp(sub, "emit") == 0) ? argv[4] : argv[3];
+    if (strcmp(sub, "emit") == 0 && argc != 6) {
+        fprintf(stderr, "Usage: flow schema emit <c17|wgsl|smt2|lean> <in.fspec> <out>\n");
+        return 2;
+    }
+    if (strcmp(sub, "emit") != 0 && argc != 4) {
+        fprintf(stderr, "Usage: flow schema <check|hash> <in.fspec>\n");
+        return 2;
+    }
+
+    size_t src_len = 0U;
+    if (!cli_read_text_file(in_path, g_cli_src, sizeof(g_cli_src), &src_len)) {
+        fprintf(stderr, "schema: failed to read '%s'\n", in_path);
+        return 1;
+    }
+    flow_schema_kind_t kind = flow_schema_detect_kind(g_cli_src, src_len);
+    if (kind == FLOW_SCHEMA_KIND_NONE) {
+        fprintf(stderr, "schema: unknown or missing 'arena'/'spec' header in '%s'\n", in_path);
+        return 1;
+    }
+
+    uint64_t hash = 0ULL;
+    flow_schema_fiber_t st = {FLOW_SCHEMA_OK, 0U, 0U};
+    if (kind == FLOW_SCHEMA_KIND_ARENA) {
+        st = flow_schema_parse_arena(g_cli_src, src_len, &g_cli_arena);
+        hash = flow_schema_arena_hash(&g_cli_arena);
+    } else {
+        st = flow_schema_parse_spec(g_cli_src, src_len, &g_cli_spec);
+        hash = flow_schema_spec_hash(&g_cli_spec);
+    }
+    if (st.code != FLOW_SCHEMA_OK) {
+        fprintf(stderr, "schema: validation failed in '%s' (err=%u, index=%u, aux=%u)\n", in_path,
+                (unsigned)st.code, st.index, st.aux);
+        return 1;
+    }
+
+    if (strcmp(sub, "hash") == 0) {
+        printf("0x%016llX\n", (unsigned long long)hash);
+        return 0;
+    }
+    if (strcmp(sub, "check") == 0) {
+        printf("  [FLOW-SCHEMA] %s (%s) PASS hash=0x%016llX\n", in_path,
+               (kind == FLOW_SCHEMA_KIND_ARENA) ? "arena" : "spec", (unsigned long long)hash);
+        return 0;
+    }
+    if (strcmp(sub, "emit") == 0) {
+        const char *lang = argv[3];
+        const char *out_path = argv[5];
+        size_t out_len = 0U;
+        flow_schema_err_t rc = FLOW_SCHEMA_ERR_KIND;
+        if (kind == FLOW_SCHEMA_KIND_ARENA) {
+            if (strcmp(lang, "c17") == 0) {
+                rc = flow_schema_emit_arena_c17(&g_cli_arena, g_cli_emit, sizeof(g_cli_emit),
+                                                &out_len);
+            } else if (strcmp(lang, "wgsl") == 0) {
+                rc = flow_schema_emit_arena_wgsl(&g_cli_arena, g_cli_emit, sizeof(g_cli_emit),
+                                                 &out_len);
+            } else if (strcmp(lang, "smt2") == 0) {
+                rc = flow_schema_emit_arena_smt2(&g_cli_arena, g_cli_emit, sizeof(g_cli_emit),
+                                                 &out_len);
+            } else if (strcmp(lang, "lean") == 0) {
+                rc = flow_schema_emit_arena_lean(&g_cli_arena, g_cli_emit, sizeof(g_cli_emit),
+                                                 &out_len);
+            }
+        } else {
+            if (strcmp(lang, "c17") == 0) {
+                rc = flow_schema_emit_spec_c17(&g_cli_spec, g_cli_emit, sizeof(g_cli_emit),
+                                               &out_len);
+            } else if (strcmp(lang, "smt2") == 0) {
+                rc = flow_schema_emit_spec_smt2(&g_cli_spec, g_cli_emit, sizeof(g_cli_emit),
+                                                &out_len);
+            } else if (strcmp(lang, "lean") == 0) {
+                rc = flow_schema_emit_spec_lean(&g_cli_spec, g_cli_emit, sizeof(g_cli_emit),
+                                                &out_len);
+            }
+        }
+        if (rc != FLOW_SCHEMA_OK) {
+            fprintf(stderr, "schema emit: unsupported target '%s' or buffer overflow (err=%u)\n",
+                    lang, (unsigned)rc);
+            return 1;
+        }
+        if (!cli_write_text_file(out_path, g_cli_emit, out_len)) {
+            fprintf(stderr, "schema emit: failed to write '%s'\n", out_path);
+            return 1;
+        }
+        return 0;
+    }
+    fprintf(stderr, "schema: unknown subcommand '%s'\n", sub);
+    return 2;
+}
+
+static int cmd_fir(int argc, char **argv) {
+    if (argc < 5) {
+        fprintf(stderr, "Usage:\n  flow fir asm <in.fasm> <out.fir>\n"
+                        "  flow fir emit <c17|smt2|lean> <in.fir> <out> [--name <ident>]\n"
+                        "  flow fir equiv <a.fir> <b.fir> <out.smt2>\n");
+        return 2;
+    }
+    const char *sub = argv[2];
+    if (strcmp(sub, "asm") == 0 && argc == 5) {
+        size_t src_len = 0U;
+        if (!cli_read_text_file(argv[3], g_cli_src, sizeof(g_cli_src), &src_len)) {
+            fprintf(stderr, "fir asm: failed to read '%s'\n", argv[3]);
+            return 1;
+        }
+        size_t wire_len = 0U;
+        flow_ir_asm_status_t st =
+            flow_ir_asm_assemble_bytes(g_cli_src, src_len, &g_synth_in, &g_cli_asm_ctx, g_synth_buf,
+                                       sizeof(g_synth_buf), &wire_len);
+        if (st.code != FLOW_IR_ASM_OK) {
+            fprintf(stderr, "fir asm: error %u at line %u (fiber=%u)\n", (unsigned)st.code, st.line,
+                    (unsigned)st.fiber);
+            return 1;
+        }
+        FILE *fp = fopen(argv[4], "wb");
+        if (!fp || fwrite(g_synth_buf, 1U, wire_len, fp) != wire_len) {
+            if (fp) {
+                fclose(fp);
+            }
+            fprintf(stderr, "fir asm: failed to write '%s'\n", argv[4]);
+            return 1;
+        }
+        fclose(fp);
+        return 0;
+    }
+    if (strcmp(sub, "emit") == 0 && (argc == 6 || argc == 8)) {
+        const char *lang = argv[3];
+        const char *in_path = argv[4];
+        const char *out_path = argv[5];
+        const char *sym_name = NULL;
+        if (argc == 8) {
+            if (strcmp(argv[6], "--name") != 0) {
+                fprintf(stderr, "fir emit: unknown option '%s'\n", argv[6]);
+                return 2;
+            }
+            sym_name = argv[7];
+        }
+        if (!flow_ir_load_file(&g_synth_in, in_path, g_synth_buf, sizeof(g_synth_buf))) {
+            fprintf(stderr, "fir emit: failed to load '%s'\n", in_path);
+            return 1;
+        }
+        if (!sym_name) {
+            sym_name = (g_synth_in.name[0] != '\0') ? g_synth_in.name : "flow_ir_kernel";
+        }
+        size_t out_len = 0U;
+        bool ok = false;
+        if (strcmp(lang, "c17") == 0) {
+            ok = flow_ir_emit_c17(&g_synth_in, sym_name, g_cli_emit, sizeof(g_cli_emit), &out_len);
+        } else if (strcmp(lang, "smt2") == 0) {
+            ok = flow_ir_emit_smt2(&g_synth_in, g_cli_emit, sizeof(g_cli_emit), &out_len);
+        } else if (strcmp(lang, "lean") == 0) {
+            ok = flow_ir_emit_lean(&g_synth_in, sym_name, g_cli_emit, sizeof(g_cli_emit), &out_len);
+        }
+        if (!ok) {
+            fprintf(stderr, "fir emit: failed for target '%s'\n", lang);
+            return 1;
+        }
+        if (!cli_write_text_file(out_path, g_cli_emit, out_len)) {
+            fprintf(stderr, "fir emit: failed to write '%s'\n", out_path);
+            return 1;
+        }
+        return 0;
+    }
+    if (strcmp(sub, "equiv") == 0 && argc == 6) {
+        if (!flow_ir_load_file(&g_synth_in, argv[3], g_synth_buf, sizeof(g_synth_buf))) {
+            fprintf(stderr, "fir equiv: failed to load '%s'\n", argv[3]);
+            return 1;
+        }
+        if (!flow_ir_load_file(&g_synth_out, argv[4], g_synth_buf, sizeof(g_synth_buf))) {
+            fprintf(stderr, "fir equiv: failed to load '%s'\n", argv[4]);
+            return 1;
+        }
+        size_t out_len = 0U;
+        if (!flow_ir_emit_equiv_smt2(&g_synth_in, &g_synth_out, g_cli_emit, sizeof(g_cli_emit),
+                                     &out_len)) {
+            fprintf(stderr, "fir equiv: failed to lower miter for '%s' vs '%s'\n", argv[3],
+                    argv[4]);
+            return 1;
+        }
+        if (!cli_write_text_file(argv[5], g_cli_emit, out_len)) {
+            fprintf(stderr, "fir equiv: failed to write '%s'\n", argv[5]);
+            return 1;
+        }
+        return 0;
+    }
+    fprintf(stderr, "fir: invalid subcommand or arguments\n");
+    return 2;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0)) {
         printf("FLOW %s\n", FLOW_VERSION_STRING);
@@ -1842,6 +2078,12 @@ int main(int argc, char **argv) {
     }
     if ((argc == 2 || argc == 3) && strcmp(argv[1], "self-opt") == 0) {
         return cmd_self_opt((argc == 3) ? argv[2] : NULL);
+    }
+    if (argc >= 3 && strcmp(argv[1], "schema") == 0) {
+        return cmd_schema(argc, argv);
+    }
+    if (argc >= 3 && strcmp(argv[1], "fir") == 0) {
+        return cmd_fir(argc, argv);
     }
     if (argc >= 4 && strcmp(argv[1], "fir-synth") == 0) {
         return cmd_fir_synth(argc, argv);
@@ -1855,6 +2097,11 @@ int main(int argc, char **argv) {
     fprintf(stderr,
             "Usage:\n  flow verify <bundle.flow>\n  flow run <bundle.flow>\n  flow "
             "searu-verify\n  flow self-opt [out_params.h]\n  flow fir-synth <in.fir> <out.fir> "
-            "[--name <mod>] [--max-depth <D>] [--max-and <K>]\n");
+            "[--name <mod>] [--max-depth <D>] [--max-and <K>]\n"
+            "  flow schema <check|hash> <in.fspec>\n"
+            "  flow schema emit <c17|wgsl|smt2|lean> <in.fspec> <out>\n"
+            "  flow fir asm <in.fasm> <out.fir>\n"
+            "  flow fir emit <c17|smt2|lean> <in.fir> <out> [--name <ident>]\n"
+            "  flow fir equiv <a.fir> <b.fir> <out.smt2>\n");
     return 2;
 }

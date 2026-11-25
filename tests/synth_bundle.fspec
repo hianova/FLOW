@@ -1,0 +1,5 @@
+# FLOW v10 freestanding Spec fixture (matches Flow.Schema synthBundleSpec)
+spec 2 1 synth_bundle_abi SYNTH_BUNDLE_ABI_H
+  field alpha 1 0 1 10000
+  field beta 2 1 -5000 5000
+  field gamma 3 2 0 65535
