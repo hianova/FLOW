@@ -1,0 +1,6 @@
+module synth_inv4
+mult linear
+flags 1
+input a 4
+i4:4 = GF2M_INV a 4 19
+output i4

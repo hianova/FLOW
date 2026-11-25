@@ -1,42 +1,39 @@
-name: CI
-
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+name: FLOW CI
 
 on:
   push:
-    branches: [ main, "feat/**", "refactor/**" ]
-    tags: [ "v*" ]
   pull_request:
-    branches: [ main ]
 
 jobs:
-  verify:
-    name: Formal Boundary & Freestanding HoTT x 2-Jet (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+  verify-zero-lean:
     strategy:
-      fail-fast: false
       matrix:
-        os: [ ubuntu-latest, macos-latest ]
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v6
-      - name: Cache Lean 4 Toolchain
-        uses: actions/cache@v5
-        with:
-          path: ~/.elan
-          key: ${{ runner.os }}-${{ runner.arch }}-elan-lean-4.36.0
-      - name: Install Lean 4 Toolchain
+      - uses: actions/checkout@v4
+      - name: Install native deps (Z3)
         run: |
-          set -euo pipefail
-          if ! "$HOME/.elan/bin/lean" --version >/dev/null 2>&1; then
-            curl --retry 5 -sSfL https://elan.lean-lang.org/elan-init.sh -o /tmp/elan-init.sh
-            sh /tmp/elan-init.sh -y --default-toolchain leanprover/lean4:v4.36.0
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get update && sudo apt-get install -y z3
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            brew install z3
           fi
-          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: Verify GCC Freestanding 0-Branch Ring-0 Kernels (Linux)
-        if: runner.os == 'Linux'
+      - name: Build and verify FLOW v10 zero-Lean pipeline (Gates 0-5 + Z3)
         run: |
-          make clean && make build/flow_ring0.o build/searu_ring0.o CC=gcc
-      - name: Run All FLOW Verification Gates (-Werror)
+          make all LEAN=false
+          make test LEAN=false
+
+  verify-lean-compat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+        with:
+          toolchain: leanprover/lean4:v4.36.0
+      - name: Install Z3
+        run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Verify opt-in Lean certificates, theory, and C17/Lean hash parity
         run: |
-          make clean && make test CC=clang
+          make test-all
+          if command -v clang-format >/dev/null 2>&1; then make fmt-check; fi

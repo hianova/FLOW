@@ -1,0 +1,13 @@
+module synth_lin
+mult linear
+flags 1
+input a 8
+input x 8
+input sel 1
+inv_a:8 = GF2M_INV a 8 283
+sq:8 = SQR_FXP inv_a 4 4
+sum:8 = ADD sq x
+ez:1 = EQ_ZERO a
+y0:8 = SEL sel inv_a sum
+y:8 = SEL ez y0 x
+output y

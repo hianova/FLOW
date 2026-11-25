@@ -1,5 +1,8 @@
 #include "flow_ir.h"
+#include "flow_ir_asm.h"
+#include "flow_ir_emit.h"
 #include "flow_ir_io.h"
+#include "flow_schema.h"
 #include "synth_arena_abi.h"
 #include "synth_bundle_abi.h"
 
@@ -346,6 +349,31 @@ int main(void) {
     int rc_fiber = check_fiber_discrimination_cases();
     if (rc_fiber != 0) {
         return rc_fiber;
+    }
+
+    /* Check 27: Freestanding v10 .fspec/.fasm parser, schema hash & C17 IR emitter */
+    {
+        static const char *fspec = "spec 2 1 synth_bundle_abi SYNTH_BUNDLE_ABI_H\n"
+                                   "field alpha 1 0 1 10000\n"
+                                   "field beta 2 1 -5000 5000\n"
+                                   "field gamma 3 2 0 65535\n";
+        flow_bundle_spec_t sp;
+        flow_schema_fiber_t sf = flow_schema_parse_spec(fspec, flow_schema__cstrlen(fspec), &sp);
+        if (sf.code != FLOW_SCHEMA_OK ||
+            flow_schema_spec_hash(&sp) != SYNTH_BUNDLE_ABI_SCHEMA_HASH) {
+            return 28;
+        }
+        static const char *fasm = "module g27\nmult linear\ninput x 4\ny:4 = NOT x\noutput y\n";
+        static flow_ir_asm_ctx_t actx;
+        flow_ir_asm_status_t ast = flow_ir_asm_parse(fasm, flow_schema__cstrlen(fasm), &g_p, &actx);
+        if (ast.code != FLOW_IR_ASM_OK) {
+            return 29;
+        }
+        static char c17[4096];
+        size_t clen = 0U;
+        if (!flow_ir_emit_c17(&g_p, "g27_k", c17, sizeof(c17), &clen) || clen == 0U) {
+            return 30;
+        }
     }
     return 0;
 }

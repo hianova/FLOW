@@ -1,0 +1,7 @@
+module synth_mul4
+mult linear
+flags 1
+input a 4
+input b 4
+m4:4 = GF2M_MUL a b 4 19
+output m4
