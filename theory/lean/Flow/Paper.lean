@@ -13,5 +13,6 @@ import Flow.LatticeBootstrap
 import Flow.ColorGaugeBundle
 import Flow.FermionBundle
 import Flow.GravityBundle
+import Flow.NullConeBundle
 import Flow.UnifiedBundle
 import Flow.MolecularBundle
