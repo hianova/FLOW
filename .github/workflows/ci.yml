@@ -28,12 +28,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: leanprover/lean-action@v1
+      - name: Cache Lean 4 Toolchain
+        uses: actions/cache@v5
         with:
-          toolchain: leanprover/lean4:v4.36.0
+          path: ~/.elan
+          key: ${{ runner.os }}-${{ runner.arch }}-elan-lean-4.36.0
+      - name: Install Lean 4 Toolchain
+        run: |
+          set -euo pipefail
+          if ! "$HOME/.elan/bin/lean" --version >/dev/null 2>&1; then
+            curl --retry 5 -sSfL https://elan.lean-lang.org/elan-init.sh -o /tmp/elan-init.sh
+            sh /tmp/elan-init.sh -y --default-toolchain leanprover/lean4:v4.36.0
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Install Z3
         run: sudo apt-get update && sudo apt-get install -y z3
       - name: Verify opt-in Lean certificates, theory, and C17/Lean hash parity
         run: |
+          export PATH="$HOME/.elan/bin:$PATH"
           make test-all
           if command -v clang-format >/dev/null 2>&1; then make fmt-check; fi
