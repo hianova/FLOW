@@ -37,10 +37,10 @@ SEARU_LIB_CFLAGS := -std=c17 -mgeneral-regs-only \
 C_SOURCES := $(CORE_DIR)/flow_opt_params.h $(CORE_DIR)/flow.h $(CORE_DIR)/flow_cholesky_sdd.h \
              $(CORE_DIR)/searu.h $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_ir.h \
              $(SDK_DIR)/flow_ir_builder.h $(SDK_DIR)/flow_ir_io.h $(SDK_DIR)/flow_sha256.h \
-             $(SDK_DIR)/flow_sha256_io.h $(SDK_DIR)/searu_mc_gf2.h $(SDK_DIR)/flow_ir_synth.h \
-             $(SDK_DIR)/flow_schema.h $(SDK_DIR)/flow_schema_emit.h $(SDK_DIR)/flow_ir_asm.h \
-             $(SDK_DIR)/flow_ir_emit.h $(SDK_DIR)/flow_cli.c tests/ir_schema_gate.c \
-             tests/zero_lean_gate_gen.c
+             $(SDK_DIR)/flow_sha256_io.h $(SDK_DIR)/flow_cert_linalg.h $(SDK_DIR)/searu_mc_gf2.h \
+             $(SDK_DIR)/flow_ir_synth.h $(SDK_DIR)/flow_schema.h $(SDK_DIR)/flow_schema_emit.h \
+             $(SDK_DIR)/flow_ir_asm.h $(SDK_DIR)/flow_ir_emit.h $(SDK_DIR)/flow_cli.c \
+             tests/ir_schema_gate.c tests/zero_lean_gate_gen.c
 
 CORE_LEAN_NAMES := Core BitAlgebra Bundle Interval FiniteSum CholeskySDD Math
 SDK_LEAN_NAMES := Emit Schema Morphism Canonical Sdk
@@ -360,7 +360,7 @@ test-zero-lean: all ring0
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_core_probe.o
 	@printf '#include "flow_ir_wire.h"\nint wire_cpp20_probe(void) { return (int)FLOW_IR_WIRE_BYTES(23U, 5U, 4U, 18U, 0U); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(SDK_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_wire_probe.o
-	@printf '#include "flow_ir_synth.h"\n#include "flow_ir_builder.h"\n#include "flow_ir_io.h"\n#include "flow_sha256_io.h"\n#include "flow_schema.h"\n#include "flow_schema_emit.h"\n#include "flow_ir_asm.h"\n#include "flow_ir_emit.h"\n#include "synth_arena_abi.h"\n#include "synth_bundle_abi.h"\nint sdk_cpp20_probe(void) { return (int)sizeof(synth_pkt_t) + (int)sizeof(synth_arena_t) + (int)sizeof(synth_bundle_abi_t) + (int)sizeof(flow_ir_prog_t) + (int)sizeof(flow_ir_builder_ws_t) + (int)sizeof(flow_ir_synth_ws_t) + (int)sizeof(flow_sha256_ctx_t) + (int)sizeof(searu_mc_plan) + (int)sizeof(flow_arena_spec_t) + (int)sizeof(flow_bundle_spec_t) + (int)sizeof(flow_ir_asm_ctx_t); }\n' | \
+	@printf '#include "flow_ir_synth.h"\n#include "flow_ir_builder.h"\n#include "flow_ir_io.h"\n#include "flow_sha256_io.h"\n#include "flow_cert_linalg.h"\n#include "flow_schema.h"\n#include "flow_schema_emit.h"\n#include "flow_ir_asm.h"\n#include "flow_ir_emit.h"\n#include "synth_arena_abi.h"\n#include "synth_bundle_abi.h"\nint sdk_cpp20_probe(void) { return (int)sizeof(synth_pkt_t) + (int)sizeof(synth_arena_t) + (int)sizeof(synth_bundle_abi_t) + (int)sizeof(flow_ir_prog_t) + (int)sizeof(flow_ir_builder_ws_t) + (int)sizeof(flow_ir_synth_ws_t) + (int)sizeof(flow_sha256_ctx_t) + (int)sizeof(searu_mc_plan) + (int)sizeof(flow_arena_spec_t) + (int)sizeof(flow_bundle_spec_t) + (int)sizeof(flow_ir_asm_ctx_t); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -iquote $(SDK_DIR) -I$(BUILD_DIR)/ir_gate -c - -o $(BUILD_DIR)/ir_gate/cpp_sdk_probe.o
 	@$(CC) $(SEARU_LIB_CFLAGS) -fno-jump-tables -mstack-probe-size=65536 -DIR_GATE_DIR=\"$(BUILD_DIR)/ir_gate\" -I$(CORE_DIR) -I$(SDK_DIR) -I$(BUILD_DIR)/ir_gate -c tests/ir_schema_gate.c -o $(BUILD_DIR)/ir_gate/ir_test.o
 	@! objdump -d $(BUILD_DIR)/ir_gate/ir_test.o | grep -Eq '[[:space:]](blr|br|udiv|sdiv)[[:space:]]' || (echo "ERROR: Forbidden br/blr/div in flow_ir!" >&2 && exit 1)
@@ -437,6 +437,7 @@ install: $(ALL_DEPS)
 	install -m 644 $(SDK_DIR)/flow_ir_io.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_ir_io.h
 	install -m 644 $(SDK_DIR)/flow_sha256.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_sha256.h
 	install -m 644 $(SDK_DIR)/flow_sha256_io.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_sha256_io.h
+	install -m 644 $(SDK_DIR)/flow_cert_linalg.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_cert_linalg.h
 	install -m 644 $(SDK_DIR)/searu_mc_gf2.h $(DESTDIR)$(PREFIX)/include/flow/sdk/searu_mc_gf2.h
 	install -m 644 $(SDK_DIR)/flow_ir_synth.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_ir_synth.h
 	install -m 644 $(SDK_DIR)/flow_schema.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_schema.h
