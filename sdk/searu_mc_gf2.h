@@ -45,11 +45,21 @@ typedef struct {
     uint64_t x_tt[SEARU_MC_MAX_IN][4];
     uint64_t basis_tt[SEARU_MC_MAX_BASIS][4];
     uint64_t basis_anf[SEARU_MC_MAX_BASIS][4];
+    uint64_t basis_deg_anf[SEARU_MC_MAX_BASIS][4];
     uint64_t target_anf[SEARU_MC_MAX_OUT][4];
+    uint64_t target_deg_anf[SEARU_MC_MAX_OUT][4];
     uint64_t ech_vec[SEARU_MC_MAX_BASIS][4];
     uint32_t ech_lead[SEARU_MC_MAX_BASIS];
     uint32_t ech_comb[SEARU_MC_MAX_BASIS];
     uint64_t gray_comb[1024];
+    uint64_t d2_piv[256][4];
+    uint16_t d2_lead[256];
+    uint8_t deg_pos[256];
+    uint8_t deg_inv[256];
+    uint8_t deg_of_pos[256];
+    uint32_t deg2_end;
+    uint32_t target_ls_codim;
+    uint32_t target_d2_dim;
 } searu_mc_ws;
 
 #ifdef SEARU_EXPORT_MC_GF2
@@ -133,18 +143,367 @@ FLOW_FORCE_INL uint32_t searu__mc_first_bit256(const uint64_t v[4], uint32_t n_w
     return 256U;
 }
 
-FLOW_FORCE_INL uint32_t searu__mc_anf_rref(const searu_mc_spec *spec, searu_mc_ws *ws,
-                                           uint32_t n_basis, uint32_t n_words,
-                                           uint32_t out_mask[SEARU_MC_MAX_OUT],
-                                           uint32_t *out_dep_mask, uint32_t *out_uncov) {
+FLOW_FORCE_INL uint32_t searu__mc_last_bit256(const uint64_t v[4], uint32_t n_words) {
+    for (int32_t w = (int32_t)n_words - 1; w >= 0; --w) {
+        if (v[w] != UINT64_C(0)) {
+            return ((uint32_t)w << 6U) | (63U - searu_clz64(v[w]));
+        }
+    }
+    return 256U;
+}
+
+FLOW_FORCE_INL void searu__mc_init_deg_map(searu_mc_ws *ws, uint32_t n_in) {
+    uint32_t n_states = UINT32_C(1) << n_in;
+    uint32_t p = 0U;
+    ws->deg2_end = 0U;
+    for (uint32_t d = 0U; d <= n_in; ++d) {
+        for (uint32_t s = 0U; s < n_states; ++s) {
+            if (searu_popcnt64((uint64_t)s) == d) {
+                ws->deg_pos[s] = (uint8_t)p;
+                ws->deg_inv[p] = (uint8_t)s;
+                ws->deg_of_pos[p] = (uint8_t)d;
+                ++p;
+            }
+        }
+        if (d == 2U) {
+            ws->deg2_end = p;
+        }
+    }
+    if (n_in < 2U) {
+        ws->deg2_end = p;
+    }
+}
+
+FLOW_FORCE_INL void searu__mc_to_deg_anf(uint64_t dst[4], const uint64_t src[4],
+                                         const searu_mc_ws *ws, uint32_t n_words) {
+    for (uint32_t w = 0U; w < 4U; ++w) {
+        dst[w] = UINT64_C(0);
+    }
+    for (uint32_t w = 0U; w < n_words; ++w) {
+        uint64_t v = src[w];
+        uint32_t base = w << 6U;
+        while (v != UINT64_C(0)) {
+            uint32_t b = searu_ctz64(v);
+            uint32_t p = (uint32_t)ws->deg_pos[base + b];
+            dst[p >> 6U] |= UINT64_C(1) << (p & 63U);
+            v &= (v - UINT64_C(1));
+        }
+    }
+}
+
+FLOW_FORCE_INL void searu__mc_deg_to_anf(uint64_t dst[4], const uint64_t src[4],
+                                         const searu_mc_ws *ws, uint32_t n_words) {
+    for (uint32_t w = 0U; w < 4U; ++w) {
+        dst[w] = UINT64_C(0);
+    }
+    for (uint32_t w = 0U; w < n_words; ++w) {
+        uint64_t v = src[w];
+        uint32_t base = w << 6U;
+        while (v != UINT64_C(0)) {
+            uint32_t b = searu_ctz64(v);
+            uint32_t s = (uint32_t)ws->deg_inv[base + b];
+            dst[s >> 6U] |= UINT64_C(1) << (s & 63U);
+            v &= (v - UINT64_C(1));
+        }
+    }
+}
+
+FLOW_FORCE_INL bool searu__mc_is_quad_deg(const uint64_t deg_anf[4], uint32_t deg2_end,
+                                          uint32_t n_words) {
+    for (uint32_t w = 1U; w < n_words; ++w) {
+        if (deg_anf[w] != UINT64_C(0)) {
+            return false;
+        }
+    }
+    return (deg_anf[0] >> deg2_end) == UINT64_C(0);
+}
+
+FLOW_FORCE_INL uint64_t searu__mc_shift64(uint64_t v, uint32_t a, uint32_t n_in) {
+    if (n_in >= 1U) {
+        uint64_t s =
+            ((v & UINT64_C(0x5555555555555555)) << 1U) | ((v >> 1U) & UINT64_C(0x5555555555555555));
+        v = flow_mux_u64(flow_mask_bool((a & 1U) != 0U), s, v);
+    }
+    if (n_in >= 2U) {
+        uint64_t s =
+            ((v & UINT64_C(0x3333333333333333)) << 2U) | ((v >> 2U) & UINT64_C(0x3333333333333333));
+        v = flow_mux_u64(flow_mask_bool((a & 2U) != 0U), s, v);
+    }
+    if (n_in >= 3U) {
+        uint64_t s =
+            ((v & UINT64_C(0x0F0F0F0F0F0F0F0F)) << 4U) | ((v >> 4U) & UINT64_C(0x0F0F0F0F0F0F0F0F));
+        v = flow_mux_u64(flow_mask_bool((a & 4U) != 0U), s, v);
+    }
+    if (n_in >= 4U) {
+        uint64_t s =
+            ((v & UINT64_C(0x00FF00FF00FF00FF)) << 8U) | ((v >> 8U) & UINT64_C(0x00FF00FF00FF00FF));
+        v = flow_mux_u64(flow_mask_bool((a & 8U) != 0U), s, v);
+    }
+    if (n_in >= 5U) {
+        uint64_t s = ((v & UINT64_C(0x0000FFFF0000FFFF)) << 16U) |
+                     ((v >> 16U) & UINT64_C(0x0000FFFF0000FFFF));
+        v = flow_mux_u64(flow_mask_bool((a & 16U) != 0U), s, v);
+    }
+    if (n_in >= 6U) {
+        uint64_t s = ((v & UINT64_C(0x00000000FFFFFFFF)) << 32U) |
+                     ((v >> 32U) & UINT64_C(0x00000000FFFFFFFF));
+        v = flow_mux_u64(flow_mask_bool((a & 32U) != 0U), s, v);
+    }
+    return v;
+}
+
+FLOW_FORCE_INL void searu__mc_shift256(uint64_t dst[4], const uint64_t src[4], uint32_t a,
+                                       uint32_t n_in, uint32_t n_words) {
+    uint64_t t[4];
+    for (uint32_t w = 0U; w < 4U; ++w) {
+        t[w] = (w < n_words) ? searu__mc_shift64(src[w], a, (n_in < 6U) ? n_in : 6U) : UINT64_C(0);
+    }
+    if (n_in >= 7U && ((a & 64U) != 0U)) {
+        uint64_t tmp0 = t[0];
+        t[0] = t[1];
+        t[1] = tmp0;
+        if (n_in >= 8U) {
+            uint64_t tmp2 = t[2];
+            t[2] = t[3];
+            t[3] = tmp2;
+        }
+    }
+    if (n_in >= 8U && ((a & 128U) != 0U)) {
+        uint64_t tmp0 = t[0];
+        uint64_t tmp1 = t[1];
+        t[0] = t[2];
+        t[1] = t[3];
+        t[2] = tmp0;
+        t[3] = tmp1;
+    }
+    for (uint32_t w = 0U; w < 4U; ++w) {
+        dst[w] = t[w];
+    }
+}
+
+/* Exact Pure-GPR Linear-Structure Codimension (ls_codim) and 2nd-Derivative Span Dim (d2_span_dim).
+ * Uses the exact identity Span{D_a D_b f} = Span{D_a D_{e_i} f : (a & 2^i) == 0}. */
+FLOW_FORCE_INL void searu__mc_invariants64(uint64_t tt, uint32_t n_in, uint64_t active_m,
+                                           uint32_t *out_ls_codim, uint32_t *out_d2_dim) {
+    uint32_t n_states = UINT32_C(1) << n_in;
+    uint64_t f = tt & active_m;
+    uint32_t ls_count = 1U;
+    for (uint32_t a = 1U; a < n_states; ++a) {
+        uint64_t d = (f ^ searu__mc_shift64(f, a, n_in)) & active_m;
+        if (d == UINT64_C(0) || d == active_m) {
+            ++ls_count;
+        }
+    }
+    uint32_t ls_dim = searu_ctz64((uint64_t)ls_count);
+    *out_ls_codim = (n_in >= ls_dim) ? (n_in - ls_dim) : 0U;
+
+    uint64_t piv_at[64];
+    uint64_t has_piv = UINT64_C(0);
+    uint32_t rank = 0U;
+    for (uint32_t i = 0U; i < n_in; ++i) {
+        uint64_t di = (f ^ searu__mc_shift64(f, UINT32_C(1) << i, n_in)) & active_m;
+        if (di == UINT64_C(0) || di == active_m) {
+            continue;
+        }
+        for (uint32_t a = 1U; a < n_states; ++a) {
+            if (((a >> i) & 1U) != 0U) {
+                continue;
+            }
+            uint64_t v = (di ^ searu__mc_shift64(di, a, n_in)) & active_m;
+            while (v != UINT64_C(0)) {
+                uint32_t lb = searu_ctz64(v);
+                if (((has_piv >> lb) & UINT64_C(1)) != UINT64_C(0)) {
+                    v ^= piv_at[lb];
+                } else {
+                    piv_at[lb] = v;
+                    has_piv |= (UINT64_C(1) << lb);
+                    ++rank;
+                    if (rank >= 64U) {
+                        *out_d2_dim = rank;
+                        return;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    *out_d2_dim = rank;
+}
+
+FLOW_FORCE_INL void searu__mc_invariants256(searu_mc_ws *ws, const uint64_t tt[4], uint32_t n_in,
+                                            uint32_t n_words, const uint64_t active_mask[4],
+                                            uint32_t *out_ls_codim, uint32_t *out_d2_dim) {
+    if (n_words == 1U) {
+        searu__mc_invariants64(tt[0], n_in, active_mask[0], out_ls_codim, out_d2_dim);
+        return;
+    }
+    uint32_t n_states = UINT32_C(1) << n_in;
+    uint32_t ls_count = 1U;
+    for (uint32_t a = 1U; a < n_states; ++a) {
+        uint64_t sh[4];
+        searu__mc_shift256(sh, tt, a, n_in, n_words);
+        bool all_z = true;
+        bool all_o = true;
+        for (uint32_t w = 0U; w < n_words; ++w) {
+            uint64_t d = (tt[w] ^ sh[w]) & active_mask[w];
+            if (d != UINT64_C(0)) {
+                all_z = false;
+            }
+            if (d != active_mask[w]) {
+                all_o = false;
+            }
+        }
+        if (all_z || all_o) {
+            ++ls_count;
+        }
+    }
+    uint32_t ls_dim = searu_ctz64((uint64_t)ls_count);
+    *out_ls_codim = (n_in >= ls_dim) ? (n_in - ls_dim) : 0U;
+
+    uint32_t rank = 0U;
+    for (uint32_t i = 0U; i < n_in; ++i) {
+        uint64_t sh_i[4];
+        uint64_t di[4];
+        searu__mc_shift256(sh_i, tt, UINT32_C(1) << i, n_in, n_words);
+        bool dz = true;
+        bool do1 = true;
+        for (uint32_t w = 0U; w < n_words; ++w) {
+            di[w] = (tt[w] ^ sh_i[w]) & active_mask[w];
+            if (di[w] != UINT64_C(0)) {
+                dz = false;
+            }
+            if (di[w] != active_mask[w]) {
+                do1 = false;
+            }
+        }
+        if (dz || do1) {
+            continue;
+        }
+        for (uint32_t a = 1U; a < n_states; ++a) {
+            if (((a >> i) & 1U) != 0U) {
+                continue;
+            }
+            uint64_t sh_a[4];
+            uint64_t v[4] = {UINT64_C(0), UINT64_C(0), UINT64_C(0), UINT64_C(0)};
+            searu__mc_shift256(sh_a, di, a, n_in, n_words);
+            for (uint32_t w = 0U; w < n_words; ++w) {
+                v[w] = (di[w] ^ sh_a[w]) & active_mask[w];
+            }
+            for (uint32_t q = 0U; q < rank; ++q) {
+                uint32_t lb = (uint32_t)ws->d2_lead[q];
+                if (((v[lb >> 6U] >> (lb & 63U)) & UINT64_C(1)) != UINT64_C(0)) {
+                    for (uint32_t w = 0U; w < n_words; ++w) {
+                        v[w] ^= ws->d2_piv[q][w];
+                    }
+                }
+            }
+            uint32_t lead = searu__mc_first_bit256(v, n_words);
+            if (lead < 256U) {
+                for (uint32_t w = 0U; w < 4U; ++w) {
+                    ws->d2_piv[rank][w] = v[w];
+                }
+                ws->d2_lead[rank] = (uint16_t)lead;
+                ++rank;
+                if (rank >= 256U) {
+                    *out_d2_dim = rank;
+                    return;
+                }
+            }
+        }
+    }
+    *out_d2_dim = rank;
+}
+
+FLOW_FORCE_INL uint32_t searu__mc_dickson_quad(const uint64_t anf[4], uint32_t n_in,
+                                               uint32_t *opt_lhs, uint32_t *opt_rhs) {
+    uint8_t adj[SEARU_MC_MAX_IN];
+    for (uint32_t i = 0U; i < SEARU_MC_MAX_IN; ++i) {
+        adj[i] = 0U;
+    }
+    for (uint32_t p = 0U; p < n_in; ++p) {
+        for (uint32_t q = p + 1U; q < n_in; ++q) {
+            uint32_t s = (UINT32_C(1) << p) | (UINT32_C(1) << q);
+            if (((anf[s >> 6U] >> (s & 63U)) & UINT64_C(1)) != UINT64_C(0)) {
+                adj[p] = (uint8_t)(adj[p] | (UINT8_C(1) << q));
+                adj[q] = (uint8_t)(adj[q] | (UINT8_C(1) << p));
+            }
+        }
+    }
+
+    uint32_t r = 0U;
+    for (uint32_t step = 0U; step < (SEARU_MC_MAX_IN >> 1U); ++step) {
+        uint32_t p = n_in;
+        for (uint32_t i = 0U; i < n_in; ++i) {
+            if (adj[i] != 0U) {
+                p = i;
+                break;
+            }
+        }
+        if (p >= n_in) {
+            break;
+        }
+        uint32_t q = searu_ctz64((uint64_t)adj[p]);
+        uint32_t u = (uint32_t)adj[p] & ~(UINT32_C(1) << q);
+        uint32_t v = (uint32_t)adj[q] & ~(UINT32_C(1) << p);
+
+        if (opt_lhs != NULL && opt_rhs != NULL) {
+            opt_lhs[r] = (UINT32_C(1) << (1U + p)) ^ (v << 1U);
+            opt_rhs[r] = (UINT32_C(1) << (1U + q)) ^ (u << 1U);
+        }
+        ++r;
+
+        adj[p] = 0U;
+        adj[q] = 0U;
+        for (uint32_t a = 0U; a < n_in; ++a) {
+            if (a == p || a == q) {
+                continue;
+            }
+            adj[a] = (uint8_t)(adj[a] & ~((UINT8_C(1) << p) | (UINT8_C(1) << q)));
+            uint32_t va = (v >> a) & 1U;
+            uint32_t ua = (u >> a) & 1U;
+            for (uint32_t b = a + 1U; b < n_in; ++b) {
+                if (b == p || b == q) {
+                    continue;
+                }
+                uint32_t vb = (v >> b) & 1U;
+                uint32_t ub = (u >> b) & 1U;
+                uint32_t flip = (va & ub) ^ (vb & ua);
+                if (flip != 0U) {
+                    adj[a] = (uint8_t)(adj[a] ^ (UINT8_C(1) << b));
+                    adj[b] = (uint8_t)(adj[b] ^ (UINT8_C(1) << a));
+                }
+            }
+        }
+    }
+    return r;
+}
+
+FLOW_FORCE_INL uint32_t searu__mc_anf_rref_deg(const searu_mc_spec *spec, searu_mc_ws *ws,
+                                               uint32_t K, uint32_t n_words,
+                                               uint32_t out_mask[SEARU_MC_MAX_OUT],
+                                               uint32_t *out_dep_gates, uint32_t *out_uncov,
+                                               uint64_t *out_w_err, uint32_t *out_max_rem_deg,
+                                               uint64_t out_rem_deg0[4], uint32_t *out_prefix_k,
+                                               uint32_t *out_prefix_dr, uint32_t *dl_out,
+                                               uint32_t *dr_out, uint32_t max_depth) {
     uint32_t n_ech = 0U;
-    uint32_t dep_m = 0U;
-    for (uint32_t idx = 0U; idx < n_basis; ++idx) {
+    uint32_t dep_g = 0U;
+    uint32_t n_prim = 1U + spec->n_in;
+    uint64_t prim_mask = (UINT64_C(1) << n_prim) - UINT64_C(1);
+
+    if (out_prefix_k != NULL) {
+        *out_prefix_k = K;
+    }
+
+    for (uint32_t k = 0U; k < K; ++k) {
+        uint32_t idx = n_prim + k;
         uint64_t cur[4];
         for (uint32_t w = 0U; w < 4U; ++w) {
-            cur[w] = (w < n_words) ? ws->basis_anf[idx][w] : UINT64_C(0);
+            cur[w] = (w < n_words) ? ws->basis_deg_anf[idx][w] : UINT64_C(0);
         }
-        uint32_t comb = UINT32_C(1) << idx;
+        uint32_t comb = (UINT32_C(1) << idx) ^ (uint32_t)(cur[0] & prim_mask);
+        cur[0] &= ~prim_mask;
+
         for (uint32_t q = 0U; q < n_ech; ++q) {
             uint32_t lb = ws->ech_lead[q];
             if (((cur[lb >> 6U] >> (lb & 63U)) & UINT64_C(1)) != UINT64_C(0)) {
@@ -154,9 +513,9 @@ FLOW_FORCE_INL uint32_t searu__mc_anf_rref(const searu_mc_spec *spec, searu_mc_w
                 comb ^= ws->ech_comb[q];
             }
         }
-        uint32_t lead = searu__mc_first_bit256(cur, n_words);
+        uint32_t lead = searu__mc_last_bit256(cur, n_words);
         if (lead >= 256U) {
-            dep_m |= (UINT32_C(1) << idx);
+            dep_g |= (UINT32_C(1) << k);
         } else {
             uint32_t lw = lead >> 6U;
             uint32_t lb = lead & 63U;
@@ -175,16 +534,46 @@ FLOW_FORCE_INL uint32_t searu__mc_anf_rref(const searu_mc_spec *spec, searu_mc_w
             ws->ech_comb[n_ech] = comb;
             ++n_ech;
         }
+
+        /* Prefix Quadratic-Residual Dickson Tail-Close check (single-output) */
+        if (out_prefix_k != NULL && spec->n_out == 1U && max_depth >= 1U && (k + 1U) < K) {
+            uint64_t prem[4];
+            for (uint32_t w = 0U; w < 4U; ++w) {
+                prem[w] = (w < n_words) ? ws->target_deg_anf[0][w] : UINT64_C(0);
+            }
+            prem[0] &= ~prim_mask;
+            for (uint32_t q = 0U; q < n_ech; ++q) {
+                uint32_t plb = ws->ech_lead[q];
+                if (((prem[plb >> 6U] >> (plb & 63U)) & UINT64_C(1)) != UINT64_C(0)) {
+                    for (uint32_t w = 0U; w < n_words; ++w) {
+                        prem[w] ^= ws->ech_vec[q][w];
+                    }
+                }
+            }
+            if (searu__mc_is_quad_deg(prem, ws->deg2_end, n_words)) {
+                uint64_t nat[4];
+                searu__mc_deg_to_anf(nat, prem, ws, n_words);
+                uint32_t dr = searu__mc_dickson_quad(nat, spec->n_in, dl_out, dr_out);
+                if (dr <= (K - (k + 1U))) {
+                    *out_prefix_k = k + 1U;
+                    *out_prefix_dr = dr;
+                    return 0U;
+                }
+            }
+        }
     }
 
     uint32_t err = 0U;
+    uint64_t w_err = UINT64_C(0);
+    uint32_t max_rem_deg = 0U;
     uint64_t uncov_v[4] = {UINT64_C(0), UINT64_C(0), UINT64_C(0), UINT64_C(0)};
     for (uint32_t o = 0U; o < spec->n_out; ++o) {
         uint64_t rem[4];
         for (uint32_t w = 0U; w < 4U; ++w) {
-            rem[w] = (w < n_words) ? ws->target_anf[o][w] : UINT64_C(0);
+            rem[w] = (w < n_words) ? ws->target_deg_anf[o][w] : UINT64_C(0);
         }
-        uint32_t om = 0U;
+        uint32_t om = (uint32_t)(rem[0] & prim_mask);
+        rem[0] &= ~prim_mask;
         for (uint32_t q = 0U; q < n_ech; ++q) {
             uint32_t lb = ws->ech_lead[q];
             if (((rem[lb >> 6U] >> (lb & 63U)) & UINT64_C(1)) != UINT64_C(0)) {
@@ -195,22 +584,351 @@ FLOW_FORCE_INL uint32_t searu__mc_anf_rref(const searu_mc_spec *spec, searu_mc_w
             }
         }
         out_mask[o] = om;
+        if (o == 0U && out_rem_deg0 != NULL) {
+            for (uint32_t w = 0U; w < 4U; ++w) {
+                out_rem_deg0[w] = rem[w];
+            }
+        }
         for (uint32_t w = 0U; w < n_words; ++w) {
-            err += searu_popcnt64(rem[w]);
-            uncov_v[w] |= rem[w];
+            uint64_t rw = rem[w];
+            err += searu_popcnt64(rw);
+            uncov_v[w] |= rw;
+            uint32_t base = w << 6U;
+            while (rw != UINT64_C(0)) {
+                uint32_t b = searu_ctz64(rw);
+                uint32_t d = (uint32_t)ws->deg_of_pos[base + b];
+                if (d > max_rem_deg) {
+                    max_rem_deg = d;
+                }
+                if (d >= 2U) {
+                    w_err += ((uint64_t)d * (uint64_t)(d - 1U)) >> 1U;
+                }
+                rw &= (rw - UINT64_C(1));
+            }
         }
     }
     uint32_t uncov = 0U;
     for (uint32_t w = 0U; w < n_words; ++w) {
         uncov += searu_popcnt64(uncov_v[w]);
     }
-    if (out_dep_mask != NULL) {
-        *out_dep_mask = dep_m;
+    if (out_dep_gates != NULL) {
+        *out_dep_gates = dep_g;
     }
     if (out_uncov != NULL) {
         *out_uncov = uncov;
     }
+    if (out_w_err != NULL) {
+        *out_w_err = w_err;
+    }
+    if (out_max_rem_deg != NULL) {
+        *out_max_rem_deg = max_rem_deg;
+    }
     return err;
+}
+
+FLOW_FORCE_INL bool searu__mc_try_active_tail_close(const searu_mc_spec *spec, searu_mc_ws *ws,
+                                                    uint32_t K, uint32_t max_depth,
+                                                    uint32_t n_words, uint32_t dep_gates,
+                                                    uint32_t L_io[], uint32_t R_io[]) {
+    if (spec->n_out != 1U || max_depth < 1U || K <= 1U) {
+        return false;
+    }
+    uint32_t n_prim = 1U + spec->n_in;
+    uint64_t prim_mask = (UINT64_C(1) << n_prim) - UINT64_C(1);
+
+    bool keep[SEARU_MC_MAX_AND];
+    for (uint32_t k = 0U; k < K; ++k) {
+        bool is_high = !searu__mc_is_quad_deg(ws->basis_deg_anf[n_prim + k], ws->deg2_end, n_words);
+        bool is_dep = ((dep_gates >> k) & 1U) != 0U;
+        keep[k] = is_high && !is_dep;
+    }
+    for (int32_t k = (int32_t)K - 1; k >= 0; --k) {
+        if (keep[k]) {
+            uint32_t sub = (L_io[k] | R_io[k]) >> n_prim;
+            for (uint32_t j = 0U; j < (uint32_t)k; ++j) {
+                if (((sub >> j) & 1U) != 0U) {
+                    keep[j] = true;
+                }
+            }
+        }
+    }
+    uint32_t n_keep = 0U;
+    for (uint32_t k = 0U; k < K; ++k) {
+        if (keep[k]) {
+            ++n_keep;
+        }
+    }
+    if (n_keep == 0U || n_keep >= K) {
+        return false;
+    }
+
+    uint32_t n_ech = 0U;
+    for (uint32_t k = 0U; k < K; ++k) {
+        if (!keep[k]) {
+            continue;
+        }
+        uint64_t cur[4];
+        for (uint32_t w = 0U; w < 4U; ++w) {
+            cur[w] = (w < n_words) ? ws->basis_deg_anf[n_prim + k][w] : UINT64_C(0);
+        }
+        cur[0] &= ~prim_mask;
+        for (uint32_t q = 0U; q < n_ech; ++q) {
+            uint32_t lb = ws->ech_lead[q];
+            if (((cur[lb >> 6U] >> (lb & 63U)) & UINT64_C(1)) != UINT64_C(0)) {
+                for (uint32_t w = 0U; w < n_words; ++w) {
+                    cur[w] ^= ws->ech_vec[q][w];
+                }
+            }
+        }
+        uint32_t lead = searu__mc_last_bit256(cur, n_words);
+        if (lead < 256U) {
+            uint32_t lw = lead >> 6U;
+            uint32_t lb = lead & 63U;
+            for (uint32_t q = 0U; q < n_ech; ++q) {
+                if (((ws->ech_vec[q][lw] >> lb) & UINT64_C(1)) != UINT64_C(0)) {
+                    for (uint32_t w = 0U; w < n_words; ++w) {
+                        ws->ech_vec[q][w] ^= cur[w];
+                    }
+                }
+            }
+            for (uint32_t w = 0U; w < 4U; ++w) {
+                ws->ech_vec[n_ech][w] = cur[w];
+            }
+            ws->ech_lead[n_ech] = lead;
+            ++n_ech;
+        }
+    }
+
+    uint64_t rem[4];
+    for (uint32_t w = 0U; w < 4U; ++w) {
+        rem[w] = (w < n_words) ? ws->target_deg_anf[0][w] : UINT64_C(0);
+    }
+    rem[0] &= ~prim_mask;
+    for (uint32_t q = 0U; q < n_ech; ++q) {
+        uint32_t lb = ws->ech_lead[q];
+        if (((rem[lb >> 6U] >> (lb & 63U)) & UINT64_C(1)) != UINT64_C(0)) {
+            for (uint32_t w = 0U; w < n_words; ++w) {
+                rem[w] ^= ws->ech_vec[q][w];
+            }
+        }
+    }
+    if (!searu__mc_is_quad_deg(rem, ws->deg2_end, n_words)) {
+        return false;
+    }
+
+    uint64_t nat[4];
+    searu__mc_deg_to_anf(nat, rem, ws, n_words);
+    uint32_t dl[SEARU_MC_MAX_AND];
+    uint32_t dr[SEARU_MC_MAX_AND];
+    uint32_t r = searu__mc_dickson_quad(nat, spec->n_in, dl, dr);
+    if (r > (K - n_keep)) {
+        return false;
+    }
+
+    /* Compact kept gates + append closed-form Dickson gates */
+    uint32_t remap[SEARU_MC_MAX_AND];
+    uint32_t nk = 0U;
+    uint32_t newL[SEARU_MC_MAX_AND];
+    uint32_t newR[SEARU_MC_MAX_AND];
+    uint32_t pmask32 = (UINT32_C(1) << n_prim) - UINT32_C(1);
+    for (uint32_t k = 0U; k < K; ++k) {
+        if (!keep[k]) {
+            remap[k] = 0U;
+            continue;
+        }
+        uint32_t lm = L_io[k] & pmask32;
+        uint32_t rm = R_io[k] & pmask32;
+        for (uint32_t j = 0U; j < k; ++j) {
+            if (!keep[j]) {
+                continue;
+            }
+            if (((L_io[k] >> (n_prim + j)) & 1U) != 0U) {
+                lm |= UINT32_C(1) << (n_prim + remap[j]);
+            }
+            if (((R_io[k] >> (n_prim + j)) & 1U) != 0U) {
+                rm |= UINT32_C(1) << (n_prim + remap[j]);
+            }
+        }
+        newL[nk] = lm;
+        newR[nk] = rm;
+        remap[k] = nk++;
+    }
+    for (uint32_t j = 0U; j < r; ++j) {
+        newL[nk] = dl[j];
+        newR[nk] = dr[j];
+        ++nk;
+    }
+    for (uint32_t k = nk; k < K; ++k) {
+        newL[k] = 0U;
+        newR[k] = 0U;
+    }
+    for (uint32_t k = 0U; k < K; ++k) {
+        L_io[k] = newL[k];
+        R_io[k] = newR[k];
+    }
+    return true;
+}
+
+FLOW_FORCE_INL uint64_t searu__mc_eval_general(
+    const searu_mc_spec *spec, searu_mc_ws *ws, uint32_t K, uint32_t max_depth, uint32_t n_words,
+    const uint64_t active_mask[4], uint32_t lhs_m[], uint32_t rhs_m[], bool allow_tail_close,
+    uint64_t w_err_cap, uint32_t *opt_eff_l, uint32_t *opt_eff_r, uint32_t out_mask[],
+    uint32_t *out_dead_gates, uint32_t *out_err, uint32_t *out_dmax, uint64_t *out_w_err) {
+    uint32_t depths[SEARU_MC_MAX_BASIS];
+    uint32_t eff_l[SEARU_MC_MAX_AND];
+    uint32_t eff_r[SEARU_MC_MAX_AND];
+    uint32_t n_prim = 1U + spec->n_in;
+    for (uint32_t i = 0U; i < n_prim; ++i) {
+        depths[i] = 0U;
+    }
+    uint32_t dmax = 0U;
+    for (uint32_t k = 0U; k < K; ++k) {
+        uint32_t avail = (UINT32_C(1) << n_prim) - UINT32_C(1);
+        for (uint32_t r = 0U; r < k; ++r) {
+            if (depths[n_prim + r] < max_depth) {
+                avail |= (UINT32_C(1) << (n_prim + r));
+            }
+        }
+        uint32_t lm = lhs_m[k] & avail;
+        uint32_t rm = rhs_m[k] & avail;
+        eff_l[k] = lm;
+        eff_r[k] = rm;
+        if (opt_eff_l != NULL) {
+            opt_eff_l[k] = lm;
+        }
+        if (opt_eff_r != NULL) {
+            opt_eff_r[k] = rm;
+        }
+
+        uint64_t lv[4] = {UINT64_C(0), UINT64_C(0), UINT64_C(0), UINT64_C(0)};
+        uint64_t rv[4] = {UINT64_C(0), UINT64_C(0), UINT64_C(0), UINT64_C(0)};
+        uint32_t md = 0U;
+        uint32_t m = lm;
+        while (m != 0U) {
+            uint32_t idx = searu_ctz64((uint64_t)m);
+            for (uint32_t w = 0U; w < n_words; ++w) {
+                lv[w] ^= ws->basis_tt[idx][w];
+            }
+            if (depths[idx] > md) {
+                md = depths[idx];
+            }
+            m &= (m - 1U);
+        }
+        m = rm;
+        while (m != 0U) {
+            uint32_t idx = searu_ctz64((uint64_t)m);
+            for (uint32_t w = 0U; w < n_words; ++w) {
+                rv[w] ^= ws->basis_tt[idx][w];
+            }
+            if (depths[idx] > md) {
+                md = depths[idx];
+            }
+            m &= (m - 1U);
+        }
+        uint32_t bid = n_prim + k;
+        for (uint32_t w = 0U; w < n_words; ++w) {
+            ws->basis_tt[bid][w] = (lv[w] & rv[w]) & active_mask[w];
+        }
+        searu__mc_mobius256(ws->basis_anf[bid], ws->basis_tt[bid], spec->n_in, n_words,
+                            active_mask);
+        searu__mc_to_deg_anf(ws->basis_deg_anf[bid], ws->basis_anf[bid], ws, n_words);
+        uint32_t kd = (lm != 0U && rm != 0U) ? (md + 1U) : 0U;
+        depths[bid] = kd;
+        if (kd > dmax) {
+            dmax = kd;
+        }
+    }
+
+    uint32_t dep_gates = 0U;
+    uint32_t uncov = 0U;
+    uint64_t w_err = UINT64_C(0);
+    uint32_t max_rem_deg = 0U;
+    uint64_t rem_deg0[4] = {UINT64_C(0), UINT64_C(0), UINT64_C(0), UINT64_C(0)};
+    uint32_t prefix_k = K;
+    uint32_t prefix_dr = 0U;
+    uint32_t dl_tail[SEARU_MC_MAX_AND];
+    uint32_t dr_tail[SEARU_MC_MAX_AND];
+
+    uint32_t err = searu__mc_anf_rref_deg(
+        spec, ws, K, n_words, out_mask, &dep_gates, &uncov, &w_err, &max_rem_deg, rem_deg0,
+        allow_tail_close ? &prefix_k : NULL, &prefix_dr, dl_tail, dr_tail, max_depth);
+
+    if (allow_tail_close && prefix_k < K) {
+        for (uint32_t k = 0U; k < prefix_k; ++k) {
+            lhs_m[k] = eff_l[k];
+            rhs_m[k] = eff_r[k];
+        }
+        for (uint32_t j = 0U; j < prefix_dr; ++j) {
+            lhs_m[prefix_k + j] = dl_tail[j];
+            rhs_m[prefix_k + j] = dr_tail[j];
+        }
+        for (uint32_t k = prefix_k + prefix_dr; k < K; ++k) {
+            lhs_m[k] = 0U;
+            rhs_m[k] = 0U;
+        }
+        *out_dead_gates = 0U;
+        *out_err = 0U;
+        *out_dmax = dmax;
+        return UINT64_C(0);
+    }
+
+    if (allow_tail_close && err > 0U && spec->n_out == 1U) {
+        for (uint32_t k = 0U; k < K; ++k) {
+            lhs_m[k] = eff_l[k];
+            rhs_m[k] = eff_r[k];
+        }
+        if (searu__mc_try_active_tail_close(spec, ws, K, max_depth, n_words, dep_gates, lhs_m,
+                                            rhs_m)) {
+            *out_dead_gates = 0U;
+            *out_err = 0U;
+            *out_dmax = dmax;
+            return UINT64_C(0);
+        }
+    }
+
+    uint32_t dead_g = dep_gates;
+    for (uint32_t k = 0U; k < K; ++k) {
+        if (eff_l[k] <= 1U || eff_r[k] <= 1U || eff_l[k] == eff_r[k] ||
+            (eff_l[k] ^ eff_r[k]) == 1U) {
+            dead_g |= (UINT32_C(1) << k);
+        }
+    }
+    *out_dead_gates = dead_g;
+    *out_err = err;
+    *out_dmax = dmax;
+    if (out_w_err != NULL) {
+        *out_w_err = w_err;
+    }
+    if (err == 0U) {
+        return UINT64_C(0);
+    }
+
+    if (spec->n_out == 1U) {
+        if (max_rem_deg <= 2U) {
+            uint64_t nat[4];
+            searu__mc_deg_to_anf(nat, rem_deg0, ws, n_words);
+            uint32_t drank = searu__mc_dickson_quad(nat, spec->n_in, NULL, NULL);
+            return ((uint64_t)drank << 10U) + (w_err << 6U) +
+                   ((uint64_t)searu_popcnt64(dep_gates) << 1U);
+        }
+        uint32_t ls_co = spec->n_in;
+        uint32_t d2_dim = 64U;
+        if (n_words == 1U && w_err <= w_err_cap) {
+            uint64_t rem_tt = spec->target_tt[0][0] & active_mask[0];
+            uint32_t m = out_mask[0];
+            while (m != 0U) {
+                uint32_t idx = searu_ctz64((uint64_t)m);
+                rem_tt ^= ws->basis_tt[idx][0];
+                m &= (m - 1U);
+            }
+            searu__mc_invariants64(rem_tt, spec->n_in, active_mask[0], &ls_co, &d2_dim);
+        }
+        uint64_t struct_pen = ((uint64_t)ls_co << 7U) + ((uint64_t)d2_dim << 5U);
+        return UINT64_C(65536) + (w_err << 9U) + (struct_pen << 4U) + ((uint64_t)uncov << 4U) +
+               (uint64_t)searu_popcnt64(dep_gates);
+    }
+
+    return (w_err << 8U) | ((uint64_t)uncov << 4U) | (uint64_t)searu_popcnt64(dep_gates);
 }
 
 FLOW_FORCE_INL bool searu__mc_verify_plan(const searu_mc_spec *spec, searu_mc_ws *ws,
@@ -457,156 +1175,55 @@ FLOW_FORCE_INL void searu__mc_prune_dead_and(const searu_mc_spec *spec, searu_mc
     plan->num_and = new_k;
 }
 
-FLOW_FORCE_INL uint64_t searu__mc_eval_general(const searu_mc_spec *spec, searu_mc_ws *ws,
-                                               uint32_t K, uint32_t max_depth, uint32_t n_words,
-                                               const uint64_t active_mask[4],
-                                               const uint32_t lhs_m[], const uint32_t rhs_m[],
-                                               uint32_t *opt_eff_l, uint32_t *opt_eff_r,
-                                               uint32_t out_mask[], uint32_t *out_dead_gates,
-                                               uint32_t *out_err, uint32_t *out_dmax) {
-    uint32_t depths[SEARU_MC_MAX_BASIS];
-    uint32_t eff_l[SEARU_MC_MAX_AND];
-    uint32_t eff_r[SEARU_MC_MAX_AND];
-    for (uint32_t i = 0U; i < 1U + spec->n_in; ++i) {
-        depths[i] = 0U;
+FLOW_FORCE_INL bool searu__mc_is_symmetric(const uint64_t tt[4], uint32_t n_in) {
+    uint32_t n_states = UINT32_C(1) << n_in;
+    uint8_t wval[SEARU_MC_MAX_IN + 1U];
+    for (uint32_t w = 0U; w <= n_in; ++w) {
+        uint32_t canon = (w < 32U) ? ((UINT32_C(1) << w) - UINT32_C(1)) : UINT32_MAX;
+        wval[w] = (uint8_t)((tt[canon >> 6U] >> (canon & 63U)) & UINT64_C(1));
     }
-    uint32_t dmax = 0U;
-    for (uint32_t k = 0U; k < K; ++k) {
-        uint32_t avail = (UINT32_C(1) << (1U + spec->n_in)) - UINT32_C(1);
-        for (uint32_t r = 0U; r < k; ++r) {
-            if (depths[1U + spec->n_in + r] < max_depth) {
-                avail |= (UINT32_C(1) << (1U + spec->n_in + r));
-            }
-        }
-        uint32_t lm = lhs_m[k] & avail;
-        uint32_t rm = rhs_m[k] & avail;
-        eff_l[k] = lm;
-        eff_r[k] = rm;
-        if (opt_eff_l != NULL) {
-            opt_eff_l[k] = lm;
-        }
-        if (opt_eff_r != NULL) {
-            opt_eff_r[k] = rm;
-        }
-
-        uint64_t lv[4] = {UINT64_C(0), UINT64_C(0), UINT64_C(0), UINT64_C(0)};
-        uint64_t rv[4] = {UINT64_C(0), UINT64_C(0), UINT64_C(0), UINT64_C(0)};
-        uint32_t md = 0U;
-        uint32_t m = lm;
-        while (m != 0U) {
-            uint32_t idx = searu_ctz64((uint64_t)m);
-            for (uint32_t w = 0U; w < n_words; ++w) {
-                lv[w] ^= ws->basis_tt[idx][w];
-            }
-            if (depths[idx] > md) {
-                md = depths[idx];
-            }
-            m &= (m - 1U);
-        }
-        m = rm;
-        while (m != 0U) {
-            uint32_t idx = searu_ctz64((uint64_t)m);
-            for (uint32_t w = 0U; w < n_words; ++w) {
-                rv[w] ^= ws->basis_tt[idx][w];
-            }
-            if (depths[idx] > md) {
-                md = depths[idx];
-            }
-            m &= (m - 1U);
-        }
-        uint32_t bid = 1U + spec->n_in + k;
-        for (uint32_t w = 0U; w < n_words; ++w) {
-            ws->basis_tt[bid][w] = (lv[w] & rv[w]) & active_mask[w];
-        }
-        searu__mc_mobius256(ws->basis_anf[bid], ws->basis_tt[bid], spec->n_in, n_words,
-                            active_mask);
-        uint32_t kd = (lm != 0U && rm != 0U) ? (md + 1U) : 0U;
-        depths[bid] = kd;
-        if (kd > dmax) {
-            dmax = kd;
+    for (uint32_t s = 0U; s < n_states; ++s) {
+        uint32_t wt = searu_popcnt64((uint64_t)s);
+        uint32_t bit = (uint32_t)((tt[s >> 6U] >> (s & 63U)) & UINT64_C(1));
+        if (bit != (uint32_t)wval[wt]) {
+            return false;
         }
     }
-
-    uint32_t dep_b = 0U;
-    uint32_t uncov = 0U;
-    uint32_t err =
-        searu__mc_anf_rref(spec, ws, 1U + spec->n_in + K, n_words, out_mask, &dep_b, &uncov);
-    uint32_t dep_gates = dep_b >> (1U + spec->n_in);
-    uint32_t dead_g = dep_gates;
-    for (uint32_t k = 0U; k < K; ++k) {
-        if (eff_l[k] <= 1U || eff_r[k] <= 1U || eff_l[k] == eff_r[k] ||
-            (eff_l[k] ^ eff_r[k]) == 1U) {
-            dead_g |= (UINT32_C(1) << k);
-        }
-    }
-    *out_dead_gates = dead_g;
-    *out_err = err;
-    *out_dmax = dmax;
-    return ((uint64_t)err << 8U) | ((uint64_t)uncov << 4U) | (uint64_t)searu_popcnt64(dep_gates);
+    return true;
 }
 
-FLOW_FORCE_INL uint32_t searu__mc_dickson_quad(const uint64_t anf[4], uint32_t n_in,
-                                               uint32_t *opt_lhs, uint32_t *opt_rhs) {
-    uint8_t adj[SEARU_MC_MAX_IN];
-    for (uint32_t i = 0U; i < SEARU_MC_MAX_IN; ++i) {
-        adj[i] = 0U;
+FLOW_FORCE_INL void searu__mc_complement_tt(uint64_t dst[4], const uint64_t src[4], uint32_t n_in,
+                                            uint32_t n_words) {
+    uint32_t n_states = UINT32_C(1) << n_in;
+    uint32_t flip_m = n_states - 1U;
+    for (uint32_t w = 0U; w < 4U; ++w) {
+        dst[w] = UINT64_C(0);
     }
-    for (uint32_t p = 0U; p < n_in; ++p) {
-        for (uint32_t q = p + 1U; q < n_in; ++q) {
-            uint32_t s = (UINT32_C(1) << p) | (UINT32_C(1) << q);
-            if (((anf[s >> 6U] >> (s & 63U)) & UINT64_C(1)) != UINT64_C(0)) {
-                adj[p] = (uint8_t)(adj[p] | (UINT8_C(1) << q));
-                adj[q] = (uint8_t)(adj[q] | (UINT8_C(1) << p));
-            }
+    for (uint32_t s = 0U; s < n_states; ++s) {
+        uint32_t cs = s ^ flip_m;
+        if (((src[cs >> 6U] >> (cs & 63U)) & UINT64_C(1)) != UINT64_C(0)) {
+            dst[s >> 6U] |= (UINT64_C(1) << (s & 63U));
         }
     }
+    (void)n_words;
+}
 
-    uint32_t r = 0U;
-    for (uint32_t step = 0U; step < (SEARU_MC_MAX_IN >> 1U); ++step) {
-        uint32_t p = n_in;
-        for (uint32_t i = 0U; i < n_in; ++i) {
-            if (adj[i] != 0U) {
-                p = i;
-                break;
-            }
+FLOW_FORCE_INL void searu__mc_uncomplement_plan(searu_mc_plan *plan, uint32_t n_in,
+                                                uint32_t n_out) {
+    uint32_t var_m = ((UINT32_C(1) << n_in) - UINT32_C(1)) << 1U;
+    for (uint32_t k = 0U; k < plan->num_and; ++k) {
+        if ((searu_popcnt64((uint64_t)(plan->and_lhs_mask[k] & var_m)) & 1U) != 0U) {
+            plan->and_lhs_mask[k] ^= UINT32_C(1);
         }
-        if (p >= n_in) {
-            break;
-        }
-        uint32_t q = searu_ctz64((uint64_t)adj[p]);
-        uint32_t u = (uint32_t)adj[p] & ~(UINT32_C(1) << q);
-        uint32_t v = (uint32_t)adj[q] & ~(UINT32_C(1) << p);
-
-        if (opt_lhs != NULL && opt_rhs != NULL) {
-            opt_lhs[r] = (UINT32_C(1) << (1U + p)) ^ (v << 1U);
-            opt_rhs[r] = (UINT32_C(1) << (1U + q)) ^ (u << 1U);
-        }
-        ++r;
-
-        adj[p] = 0U;
-        adj[q] = 0U;
-        for (uint32_t a = 0U; a < n_in; ++a) {
-            if (a == p || a == q) {
-                continue;
-            }
-            adj[a] = (uint8_t)(adj[a] & ~((UINT8_C(1) << p) | (UINT8_C(1) << q)));
-            uint32_t va = (v >> a) & 1U;
-            uint32_t ua = (u >> a) & 1U;
-            for (uint32_t b = a + 1U; b < n_in; ++b) {
-                if (b == p || b == q) {
-                    continue;
-                }
-                uint32_t vb = (v >> b) & 1U;
-                uint32_t ub = (u >> b) & 1U;
-                uint32_t flip = (va & ub) ^ (vb & ua);
-                if (flip != 0U) {
-                    adj[a] = (uint8_t)(adj[a] ^ (UINT8_C(1) << b));
-                    adj[b] = (uint8_t)(adj[b] ^ (UINT8_C(1) << a));
-                }
-            }
+        if ((searu_popcnt64((uint64_t)(plan->and_rhs_mask[k] & var_m)) & 1U) != 0U) {
+            plan->and_rhs_mask[k] ^= UINT32_C(1);
         }
     }
-    return r;
+    for (uint32_t o = 0U; o < n_out; ++o) {
+        if ((searu_popcnt64((uint64_t)(plan->out_mask[o] & var_m)) & 1U) != 0U) {
+            plan->out_mask[o] ^= UINT32_C(1);
+        }
+    }
 }
 
 FLOW_FORCE_INL uint32_t searu__mc_pick_masked(uint64_t rv, const uint32_t *bits, uint32_t n_bits,
@@ -627,7 +1244,7 @@ FLOW_FORCE_INL uint32_t searu__mc_pick_masked(uint64_t rv, const uint32_t *bits,
 FLOW_FORCE_INL bool searu__mc_search_k_depth(const searu_mc_spec *spec, searu_mc_ws *ws, uint32_t K,
                                              uint32_t eff_max_d, uint32_t n_words,
                                              const uint64_t active_mask[4], uint32_t nl_var_mask,
-                                             uint32_t alg_deg, const uint32_t pair_l[],
+                                             uint32_t alg_deg, bool is_sym, const uint32_t pair_l[],
                                              const uint32_t pair_r[], uint32_t n_pairs,
                                              uint32_t n_res, uint32_t n_it, uint64_t *rng_io,
                                              uint32_t *total_iters_io, searu_mc_plan *out_plan) {
@@ -659,12 +1276,114 @@ FLOW_FORCE_INL bool searu__mc_search_k_depth(const searu_mc_spec *spec, searu_mc
         uint32_t bL[SEARU_MC_MAX_AND];
         uint32_t bR[SEARU_MC_MAX_AND];
         uint32_t om[SEARU_MC_MAX_OUT];
+
+        bool sym_hw_seed = is_sym && (spec->n_in == 5U || spec->n_in == 6U) && (K >= 4U) &&
+                           (eff_max_d >= 2U) && ((rs & 7U) == 0U);
+        bool sym_hw_lock = sym_hw_seed && (rs == 0U) && (K >= 5U);
+        bool d2_mode = !sym_hw_seed && all_vars_nl && (spec->n_in >= 5U) && (spec->n_out == 1U) &&
+                       (eff_max_d >= 2U) && (K >= 3U) && (alg_deg <= 4U) &&
+                       ((rs & 3U) == 1U || (rs & 3U) == 2U);
+        uint32_t d2_k1 = (K >= 4U && (rs & 3U) == 2U) ? (K - 2U) : (K - 1U);
+        bool chain_mode = !sym_hw_seed && all_vars_nl && !d2_mode && (alg_deg >= 4U) &&
+                          (eff_max_d >= 3U) && ((rs & 1U) == 1U);
+        uint32_t n_prim = 1U + spec->n_in;
+        uint32_t hw_basis[4U + SEARU_MC_MAX_AND];
+        hw_basis[0] = UINT32_C(1);
+        hw_basis[1] = (spec->n_in == 6U) ? UINT32_C(0x7e) : UINT32_C(0x3e);
+        hw_basis[2] = (spec->n_in == 6U) ? (UINT32_C(0x12) | (UINT32_C(7) << n_prim))
+                                         : (UINT32_C(0x02) | (UINT32_C(7) << n_prim));
+        hw_basis[3] =
+            (spec->n_in == 6U)
+                ? (UINT32_C(0x02) | (UINT32_C(1) << n_prim) | (UINT32_C(1) << (n_prim + 3U)))
+                : (UINT32_C(0x02) | (UINT32_C(1) << n_prim) | (UINT32_C(1) << (n_prim + 3U)));
+        for (uint32_t g = 4U; g < K; ++g) {
+            hw_basis[g] = UINT32_C(1) << (n_prim + g);
+        }
+
         for (uint32_t k = 0U; k < K; ++k) {
-            if (all_vars_nl) {
-                uint32_t nb = 1U + spec->n_in + k;
+            if (sym_hw_seed && k < 4U) {
+                /* Boyar-Peralta Full-Adder Hamming-Weight basis (y0, y1, y2) */
+                if (spec->n_in == 6U) {
+                    if (k == 0U) {
+                        L[k] = UINT32_C(0x06);
+                        R[k] = UINT32_C(0x0a);
+                    } else if (k == 1U) {
+                        L[k] = UINT32_C(0x30);
+                        R[k] = UINT32_C(0x50);
+                    } else if (k == 2U) {
+                        L[k] = UINT32_C(0x0e);
+                        R[k] = UINT32_C(0x70);
+                    } else {
+                        L[k] = UINT32_C(0x12) | (UINT32_C(1) << (n_prim + 0U)) |
+                               (UINT32_C(1) << (n_prim + 1U));
+                        R[k] = UINT32_C(0x02) | (UINT32_C(1) << (n_prim + 0U)) |
+                               (UINT32_C(1) << (n_prim + 2U));
+                    }
+                } else {
+                    if (k == 0U) {
+                        L[k] = UINT32_C(0x06);
+                        R[k] = UINT32_C(0x0a);
+                    } else if (k == 1U) {
+                        L[k] = UINT32_C(0x10);
+                        R[k] = UINT32_C(0x20);
+                    } else if (k == 2U) {
+                        L[k] = UINT32_C(0x0e);
+                        R[k] = UINT32_C(0x30);
+                    } else {
+                        L[k] = UINT32_C(0x02) | (UINT32_C(1) << (n_prim + 0U)) |
+                               (UINT32_C(1) << (n_prim + 1U));
+                        R[k] = UINT32_C(0x02) | (UINT32_C(1) << (n_prim + 0U)) |
+                               (UINT32_C(1) << (n_prim + 2U));
+                    }
+                }
+            } else if (sym_hw_lock && k >= 4U) {
+                uint64_t r1 = searu_rng_next(&rng);
+                uint64_t r2 = searu_rng_next(&rng);
+                uint32_t ml = 0U, mr = 0U;
+                for (uint32_t j = 0U; j < k; ++j) {
+                    if (((r1 >> j) & UINT64_C(1)) != UINT64_C(0)) {
+                        ml ^= hw_basis[j];
+                    }
+                    if (((r2 >> j) & UINT64_C(1)) != UINT64_C(0)) {
+                        mr ^= hw_basis[j];
+                    }
+                }
+                L[k] = ml;
+                R[k] = mr;
+            } else if (all_vars_nl) {
+                uint32_t nb = d2_mode ? ((k < d2_k1) ? n_prim : (n_prim + d2_k1)) : (n_prim + k);
                 uint32_t full_k = (UINT32_C(1) << nb) - UINT32_C(1);
-                L[k] = 2U + searu_Bounded_u32(searu_rng_next(&rng), full_k - 1U);
-                R[k] = 2U + searu_Bounded_u32(searu_rng_next(&rng), full_k - 1U);
+                if (rs == 0U && n_pairs > 0U && alg_deg <= 3U && !d2_mode) {
+                    uint32_t pidx =
+                        (k < n_pairs) ? k : searu_Bounded_u32(searu_rng_next(&rng), n_pairs);
+                    L[k] = pair_l[pidx];
+                    R[k] = pair_r[pidx];
+                    if (k > 0U && alg_deg >= 3U) {
+                        if ((k & 1U) != 0U) {
+                            L[k] ^= UINT32_C(1) << (n_prim + (k - 1U));
+                        } else {
+                            R[k] ^= UINT32_C(1) << (n_prim + (k - 1U));
+                        }
+                    }
+                } else {
+                    L[k] = 2U + searu_Bounded_u32(searu_rng_next(&rng), full_k - 1U);
+                    R[k] = 2U + searu_Bounded_u32(searu_rng_next(&rng), full_k - 1U);
+                    if (chain_mode && k > 0U) {
+                        uint32_t prev_bit = UINT32_C(1) << (n_prim + (k - 1U));
+                        if ((k & 1U) != 0U) {
+                            L[k] |= prev_bit;
+                        } else {
+                            R[k] |= prev_bit;
+                        }
+                    } else if (d2_mode && k >= d2_k1 && alg_deg >= 3U && d2_k1 > 0U) {
+                        uint32_t gpick = searu_Bounded_u32(searu_rng_next(&rng), d2_k1);
+                        if ((searu_rng_next(&rng) & 1U) == 0U) {
+                            L[k] |= UINT32_C(1) << (n_prim + gpick);
+                        } else {
+                            R[k] |= UINT32_C(1) << (n_prim + gpick);
+                        }
+                    }
+                }
             } else {
                 uint32_t allowed[SEARU_MC_MAX_BASIS];
                 uint32_t n_all = 0U;
@@ -672,7 +1391,7 @@ FLOW_FORCE_INL bool searu__mc_search_k_depth(const searu_mc_spec *spec, searu_mc
                     allowed[n_all++] = var_bits[j];
                 }
                 for (uint32_t g = 0U; g < k; ++g) {
-                    allowed[n_all++] = 1U + spec->n_in + g;
+                    allowed[n_all++] = n_prim + g;
                 }
                 if (rs == 0U && n_pairs > 0U) {
                     uint32_t pidx =
@@ -681,9 +1400,9 @@ FLOW_FORCE_INL bool searu__mc_search_k_depth(const searu_mc_spec *spec, searu_mc
                     R[k] = pair_r[pidx];
                     if (k > 0U && alg_deg >= 3U) {
                         if ((k & 1U) != 0U) {
-                            L[k] ^= UINT32_C(1) << (1U + spec->n_in + (k - 1U));
+                            L[k] ^= UINT32_C(1) << (n_prim + (k - 1U));
                         } else {
-                            R[k] ^= UINT32_C(1) << (1U + spec->n_in + (k - 1U));
+                            R[k] ^= UINT32_C(1) << (n_prim + (k - 1U));
                         }
                     }
                 } else {
@@ -695,8 +1414,10 @@ FLOW_FORCE_INL bool searu__mc_search_k_depth(const searu_mc_spec *spec, searu_mc
             bR[k] = R[k];
         }
         uint32_t dead_g = 0U, cur_err = 0U, cur_dm = 0U;
+        uint64_t cur_w_err = UINT64_MAX;
         uint64_t cur_sc = searu__mc_eval_general(spec, ws, K, eff_max_d, n_words, active_mask, L, R,
-                                                 NULL, NULL, om, &dead_g, &cur_err, &cur_dm);
+                                                 true, UINT64_MAX, NULL, NULL, om, &dead_g,
+                                                 &cur_err, &cur_dm, &cur_w_err);
         uint64_t best_sc = cur_sc;
         uint32_t stag = 0U;
 
@@ -716,6 +1437,16 @@ FLOW_FORCE_INL bool searu__mc_search_k_depth(const searu_mc_spec *spec, searu_mc
             for (uint32_t m_i = 0U; m_i < nm; ++m_i) {
                 uint64_t rv = searu_rng_next(&rng);
                 uint32_t k = 0U;
+                if (sym_hw_lock) {
+                    k = 4U + searu_Bounded_u32(rv >> 8U, K - 4U);
+                    uint32_t j1 = searu_Bounded_u32(rv >> 16U, k);
+                    if (((rv >> 20U) & 1U) == 0U) {
+                        Lc[k] ^= hw_basis[j1];
+                    } else {
+                        Rc[k] ^= hw_basis[j1];
+                    }
+                    continue;
+                }
                 if (dead_g != 0U && ((rv & 3U) != 0U)) {
                     uint32_t pick = searu_Bounded_u32(rv >> 4U, K);
                     uint32_t rot_d = ((dead_g >> pick) | (dead_g << ((K - pick) & 31U))) &
@@ -729,7 +1460,8 @@ FLOW_FORCE_INL bool searu__mc_search_k_depth(const searu_mc_spec *spec, searu_mc
                     k = searu_Bounded_u32(rv >> 8U, K);
                 }
                 if (all_vars_nl) {
-                    uint32_t nb = 1U + spec->n_in + k;
+                    uint32_t nb =
+                        d2_mode ? ((k < d2_k1) ? n_prim : (n_prim + d2_k1)) : (n_prim + k);
                     uint32_t full_k = (UINT32_C(1) << nb) - UINT32_C(1);
                     if (((rv >> 16U) & 7U) == 0U) {
                         if (((rv >> 20U) & 1U) == 0U) {
@@ -752,7 +1484,7 @@ FLOW_FORCE_INL bool searu__mc_search_k_depth(const searu_mc_spec *spec, searu_mc
                         allowed[n_all++] = var_bits[j];
                     }
                     for (uint32_t g = 0U; g < k; ++g) {
-                        allowed[n_all++] = 1U + spec->n_in + g;
+                        allowed[n_all++] = n_prim + g;
                     }
                     if (((rv >> 16U) & 7U) == 0U) {
                         if (((rv >> 20U) & 1U) == 0U) {
@@ -771,8 +1503,11 @@ FLOW_FORCE_INL bool searu__mc_search_k_depth(const searu_mc_spec *spec, searu_mc
                 }
             }
             uint32_t ndead = 0U, nerr = 0U, ndm = 0U;
-            uint64_t nsc = searu__mc_eval_general(spec, ws, K, eff_max_d, n_words, active_mask, Lc,
-                                                  Rc, NULL, NULL, om, &ndead, &nerr, &ndm);
+            uint64_t nw_err = UINT64_MAX;
+            uint64_t w_cap = cur_w_err + (cur_w_err >> 3U) + UINT64_C(32);
+            uint64_t nsc =
+                searu__mc_eval_general(spec, ws, K, eff_max_d, n_words, active_mask, Lc, Rc, true,
+                                       w_cap, NULL, NULL, om, &ndead, &nerr, &ndm, &nw_err);
             if (nerr == 0U) {
                 for (uint32_t k = 0U; k < K; ++k) {
                     L[k] = Lc[k];
@@ -783,13 +1518,15 @@ FLOW_FORCE_INL bool searu__mc_search_k_depth(const searu_mc_spec *spec, searu_mc
                 break;
             }
             bool acc = (nsc <= cur_sc);
-            if (!acc && stag > 96U && nsc <= cur_sc + UINT64_C(512) &&
+            uint64_t sa_tol = (spec->n_out == 1U) ? UINT64_C(1536) : UINT64_C(512);
+            if (!acc && stag > 96U && nsc <= cur_sc + sa_tol &&
                 (searu_rng_next(&rng) & 15U) == 0U) {
                 acc = true;
             }
             if (acc) {
                 stag = (nsc < cur_sc) ? 0U : (stag + 1U);
                 cur_sc = nsc;
+                cur_w_err = nw_err;
                 dead_g = ndead;
                 for (uint32_t k = 0U; k < K; ++k) {
                     L[k] = Lc[k];
@@ -809,27 +1546,35 @@ FLOW_FORCE_INL bool searu__mc_search_k_depth(const searu_mc_spec *spec, searu_mc
                         L[k] = bL[k];
                         R[k] = bR[k];
                     }
-                    uint32_t kk = searu_Bounded_u32(searu_rng_next(&rng), K);
-                    if (all_vars_nl) {
-                        uint32_t nb = 1U + spec->n_in + kk;
-                        L[kk] ^= UINT32_C(1) << searu_Bounded_u32(searu_rng_next(&rng), nb);
-                        R[kk] ^= UINT32_C(1) << searu_Bounded_u32(searu_rng_next(&rng), nb);
+                    if (sym_hw_lock) {
+                        uint32_t kk = 4U + searu_Bounded_u32(searu_rng_next(&rng), K - 4U);
+                        L[kk] ^= hw_basis[searu_Bounded_u32(searu_rng_next(&rng), kk)];
+                        R[kk] ^= hw_basis[searu_Bounded_u32(searu_rng_next(&rng), kk)];
                     } else {
-                        uint32_t allowed[SEARU_MC_MAX_BASIS];
-                        uint32_t n_all = 0U;
-                        for (uint32_t j = 0U; j < n_var_bits; ++j) {
-                            allowed[n_all++] = var_bits[j];
+                        uint32_t kk = searu_Bounded_u32(searu_rng_next(&rng), K);
+                        if (all_vars_nl) {
+                            uint32_t nb = d2_mode ? ((kk < d2_k1) ? n_prim : (n_prim + d2_k1))
+                                                  : (n_prim + kk);
+                            L[kk] ^= UINT32_C(1) << searu_Bounded_u32(searu_rng_next(&rng), nb);
+                            R[kk] ^= UINT32_C(1) << searu_Bounded_u32(searu_rng_next(&rng), nb);
+                        } else {
+                            uint32_t allowed[SEARU_MC_MAX_BASIS];
+                            uint32_t n_all = 0U;
+                            for (uint32_t j = 0U; j < n_var_bits; ++j) {
+                                allowed[n_all++] = var_bits[j];
+                            }
+                            for (uint32_t g = 0U; g < kk; ++g) {
+                                allowed[n_all++] = n_prim + g;
+                            }
+                            L[kk] ^= UINT32_C(1)
+                                     << allowed[searu_Bounded_u32(searu_rng_next(&rng), n_all)];
+                            R[kk] ^= UINT32_C(1)
+                                     << allowed[searu_Bounded_u32(searu_rng_next(&rng), n_all)];
                         }
-                        for (uint32_t g = 0U; g < kk; ++g) {
-                            allowed[n_all++] = 1U + spec->n_in + g;
-                        }
-                        L[kk] ^= UINT32_C(1)
-                                 << allowed[searu_Bounded_u32(searu_rng_next(&rng), n_all)];
-                        R[kk] ^= UINT32_C(1)
-                                 << allowed[searu_Bounded_u32(searu_rng_next(&rng), n_all)];
                     }
                     cur_sc = searu__mc_eval_general(spec, ws, K, eff_max_d, n_words, active_mask, L,
-                                                    R, NULL, NULL, om, &dead_g, &cur_err, &cur_dm);
+                                                    R, true, UINT64_MAX, NULL, NULL, om, &dead_g,
+                                                    &cur_err, &cur_dm, &cur_w_err);
                     stag = 0U;
                 }
             }
@@ -848,10 +1593,10 @@ FLOW_FORCE_INL bool searu__mc_search_k_depth(const searu_mc_spec *spec, searu_mc
             cand_plan.iterations_run = total_iters;
             cand_plan.mode_used = 2U;
             cand_plan.exact = true;
-            (void)searu__mc_eval_general(spec, ws, K, eff_max_d, n_words, active_mask, L, R,
-                                         cand_plan.and_lhs_mask, cand_plan.and_rhs_mask,
-                                         cand_plan.out_mask, &dead_g, &cur_err,
-                                         &cand_plan.mult_depth);
+            (void)searu__mc_eval_general(spec, ws, K, eff_max_d, n_words, active_mask, L, R, false,
+                                         UINT64_C(0), cand_plan.and_lhs_mask,
+                                         cand_plan.and_rhs_mask, cand_plan.out_mask, &dead_g,
+                                         &cur_err, &cand_plan.mult_depth, NULL);
             searu__mc_prune_dead_and(spec, &cand_plan);
             if (!searu__mc_verify_plan(spec, ws, &cand_plan, n_words, active_mask,
                                        &cand_plan.mult_depth) ||
@@ -894,6 +1639,7 @@ SEARU_MC_API bool searu_solve_mc_gf2(searu_mc_plan *out, const searu_mc_spec *sp
     uint64_t active_mask[4];
     searu__mc_active_mask(active_mask, spec->n_in, &n_words);
     uint32_t n_states = UINT32_C(1) << spec->n_in;
+    searu__mc_init_deg_map(ws, spec->n_in);
 
     for (uint32_t i = 0U; i < spec->n_in; ++i) {
         for (uint32_t w = 0U; w < 4U; ++w) {
@@ -909,21 +1655,23 @@ SEARU_MC_API bool searu_solve_mc_gf2(searu_mc_plan *out, const searu_mc_spec *sp
         }
         searu__mc_mobius256(ws->basis_anf[1U + i], ws->basis_tt[1U + i], spec->n_in, n_words,
                             active_mask);
+        searu__mc_to_deg_anf(ws->basis_deg_anf[1U + i], ws->basis_anf[1U + i], ws, n_words);
     }
     for (uint32_t w = 0U; w < 4U; ++w) {
         ws->basis_tt[0][w] = active_mask[w];
     }
     searu__mc_mobius256(ws->basis_anf[0], ws->basis_tt[0], spec->n_in, n_words, active_mask);
+    searu__mc_to_deg_anf(ws->basis_deg_anf[0], ws->basis_anf[0], ws, n_words);
 
     for (uint32_t o = 0U; o < spec->n_out; ++o) {
         searu__mc_mobius256(ws->target_anf[o], spec->target_tt[o], spec->n_in, n_words,
                             active_mask);
+        searu__mc_to_deg_anf(ws->target_deg_anf[o], ws->target_anf[o], ws, n_words);
     }
 
     /* Tier 0: Exact K=0 GF(2)-Affine check */
-    uint32_t dep0 = 0U, uncov0 = 0U;
-    uint32_t err0 =
-        searu__mc_anf_rref(spec, ws, 1U + spec->n_in, n_words, out->out_mask, &dep0, &uncov0);
+    uint32_t err0 = searu__mc_anf_rref_deg(spec, ws, 0U, n_words, out->out_mask, NULL, NULL, NULL,
+                                           NULL, NULL, NULL, NULL, NULL, NULL, 0U);
     if (err0 == 0U &&
         searu__mc_verify_plan(spec, ws, out, n_words, active_mask, &out->mult_depth)) {
         out->exact = true;
@@ -1331,9 +2079,9 @@ SEARU_MC_API bool searu_solve_mc_gf2(searu_mc_plan *out, const searu_mc_spec *sp
             qplan.iterations_run = 0U;
             qplan.mode_used = 3U;
             qplan.exact = false;
-            (void)searu__mc_eval_general(spec, ws, r, 1U, n_words, active_mask, dl, dr,
-                                         qplan.and_lhs_mask, qplan.and_rhs_mask, qplan.out_mask,
-                                         &dummy_dead, &derr, &dmax);
+            (void)searu__mc_eval_general(spec, ws, r, 1U, n_words, active_mask, dl, dr, false,
+                                         UINT64_C(0), qplan.and_lhs_mask, qplan.and_rhs_mask,
+                                         qplan.out_mask, &dummy_dead, &derr, &dmax, NULL);
             if (derr == 0U) {
                 searu__mc_prune_dead_and(spec, &qplan);
                 if (searu__mc_verify_plan(spec, ws, &qplan, n_words, active_mask,
@@ -1388,10 +2136,37 @@ SEARU_MC_API bool searu_solve_mc_gf2(searu_mc_plan *out, const searu_mc_spec *sp
     }
 
     /* Universal Sound Lower Bounds: quotient rank, Schnorr-Boyar degree bound (deg-1), Dickson
-     * bound */
+     * bound, linear-structure codimension (ls_codim <= 2*K), and 2nd-derivative span (d2 > 4 => K
+     * >= 3) */
+    ws->target_ls_codim = 0U;
+    ws->target_d2_dim = 0U;
+    if (spec->n_out == 1U) {
+        searu__mc_invariants256(ws, spec->target_tt[0], spec->n_in, n_words, active_mask,
+                                &ws->target_ls_codim, &ws->target_d2_dim);
+    } else {
+        for (uint32_t o = 0U; o < spec->n_out; ++o) {
+            uint32_t lsc = 0U, d2d = 0U;
+            searu__mc_invariants256(ws, spec->target_tt[o], spec->n_in, n_words, active_mask, &lsc,
+                                    &d2d);
+            if (lsc > ws->target_ls_codim) {
+                ws->target_ls_codim = lsc;
+            }
+            if (d2d > ws->target_d2_dim) {
+                ws->target_d2_dim = d2d;
+            }
+        }
+    }
+
     uint32_t k_lb = (nl_vecs > 0U) ? nl_vecs : 1U;
     if (alg_deg >= 2U && (alg_deg - 1U) > k_lb) {
         k_lb = alg_deg - 1U;
+    }
+    uint32_t ls_lb = (ws->target_ls_codim + 1U) >> 1U;
+    if (ls_lb > k_lb) {
+        k_lb = ls_lb;
+    }
+    if (ws->target_d2_dim > 4U && k_lb < 3U) {
+        k_lb = 3U;
     }
     if (alg_deg == 2U) {
         for (uint32_t o = 0U; o < spec->n_out; ++o) {
@@ -1405,14 +2180,18 @@ SEARU_MC_API bool searu_solve_mc_gf2(searu_mc_plan *out, const searu_mc_spec *sp
         return false;
     }
 
+    bool is_sym = (spec->n_out == 1U) && searu__mc_is_symmetric(spec->target_tt[0], spec->n_in);
+
     searu_mc_plan best_plan;
     bool has_best = false;
     uint32_t scout_restarts = 48U * scale;
     uint32_t scout_iters = 4096U;
-    uint32_t tight_restarts = 128U * scale;
+    uint32_t tight_restarts =
+        (spec->n_in <= 4U || spec->n_out > 1U) ? (128U * scale) : (64U * scale);
     uint32_t tight_iters = 6144U;
 
     uint32_t K = k_lb;
+    uint32_t last_failed_k = 0U;
     bool tightening = false;
     while (K <= spec->max_and) {
         uint32_t eff_max_d = (spec->max_depth > 0U) ? spec->max_depth : K;
@@ -1423,11 +2202,14 @@ SEARU_MC_API bool searu_solve_mc_gf2(searu_mc_plan *out, const searu_mc_spec *sp
             K = min_req_d;
             continue;
         }
-        uint32_t n_res = tightening ? tight_restarts : scout_restarts;
+        uint32_t n_res = tightening ? ((K == last_failed_k && spec->n_in >= 5U && spec->n_out == 1U)
+                                           ? (16U * scale)
+                                           : tight_restarts)
+                                    : scout_restarts;
         uint32_t n_it = tightening ? tight_iters : scout_iters;
-        bool solved_k = searu__mc_search_k_depth(spec, ws, K, eff_max_d, n_words, active_mask,
-                                                 nl_var_mask, alg_deg, pair_l, pair_r, n_pairs,
-                                                 n_res, n_it, &rng, &total_iters, &best_plan);
+        bool solved_k = searu__mc_search_k_depth(
+            spec, ws, K, eff_max_d, n_words, active_mask, nl_var_mask, alg_deg, is_sym, pair_l,
+            pair_r, n_pairs, n_res, n_it, &rng, &total_iters, &best_plan);
         if (solved_k) {
             has_best = true;
             if (best_plan.num_and <= k_lb) {
@@ -1439,8 +2221,86 @@ SEARU_MC_API bool searu_solve_mc_gf2(searu_mc_plan *out, const searu_mc_spec *sp
             if (tightening) {
                 break;
             }
+            last_failed_k = K;
             ++K;
         }
+    }
+
+    /* Input-Complement Dual-Basis (x -> x ^ 1) search when n >= 5 and either unsolved or above k_lb
+     */
+    if (spec->n_out == 1U && spec->n_in >= 5U && (!has_best || best_plan.num_and > k_lb)) {
+        searu_mc_spec cspec = *spec;
+        searu__mc_complement_tt(cspec.target_tt[0], spec->target_tt[0], spec->n_in, n_words);
+        searu__mc_mobius256(ws->target_anf[0], cspec.target_tt[0], cspec.n_in, n_words,
+                            active_mask);
+        searu__mc_to_deg_anf(ws->target_deg_anf[0], ws->target_anf[0], ws, n_words);
+        uint32_t c_cap = has_best ? (best_plan.num_and - 1U) : spec->max_and;
+        uint32_t c_deg = 0U;
+        for (uint32_t s = 1U; s < n_states; ++s) {
+            if (((ws->target_anf[0][s >> 6U] >> (s & 63U)) & UINT64_C(1)) != UINT64_C(0)) {
+                uint32_t d = searu_popcnt64((uint64_t)s);
+                if (d > c_deg) {
+                    c_deg = d;
+                }
+            }
+        }
+        uint32_t c_min_d = 0U;
+        if (c_deg >= 2U) {
+            uint32_t span = 1U;
+            while (span < c_deg) {
+                span <<= 1U;
+                ++c_min_d;
+            }
+        }
+        uint32_t cK = has_best ? (best_plan.num_and - 1U) : k_lb;
+        bool c_tight = has_best;
+        while (cK <= c_cap && cK >= k_lb) {
+            uint32_t eff_max_d = (spec->max_depth > 0U) ? spec->max_depth : cK;
+            if (eff_max_d < c_min_d) {
+                if (spec->max_depth > 0U) {
+                    break;
+                }
+                cK = c_min_d;
+                continue;
+            }
+            searu_mc_plan cplan;
+            uint32_t n_res = c_tight ? (24U * scale) : scout_restarts;
+            uint32_t n_it = c_tight ? 4096U : scout_iters;
+            if (searu__mc_search_k_depth(&cspec, ws, cK, eff_max_d, n_words, active_mask,
+                                         (UINT32_C(1) << spec->n_in) - UINT32_C(1), c_deg, is_sym,
+                                         pair_l, pair_r, n_pairs, n_res, n_it, &rng, &total_iters,
+                                         &cplan)) {
+                searu__mc_uncomplement_plan(&cplan, spec->n_in, spec->n_out);
+                uint32_t vd = 0U;
+                if (searu__mc_verify_plan(spec, ws, &cplan, n_words, active_mask, &vd) &&
+                    (spec->max_depth == 0U || vd <= spec->max_depth)) {
+                    cplan.mult_depth = vd;
+                    if (!has_best || cplan.num_and < best_plan.num_and ||
+                        (cplan.num_and == best_plan.num_and &&
+                         cplan.mult_depth < best_plan.mult_depth)) {
+                        best_plan = cplan;
+                        has_best = true;
+                    }
+                    if (best_plan.num_and <= k_lb) {
+                        break;
+                    }
+                    c_cap = best_plan.num_and - 1U;
+                    cK = c_cap;
+                    c_tight = true;
+                } else {
+                    break;
+                }
+            } else {
+                if (c_tight) {
+                    break;
+                }
+                ++cK;
+            }
+        }
+        /* Restore original target_anf / target_deg_anf for final verification & depth polish */
+        searu__mc_mobius256(ws->target_anf[0], spec->target_tt[0], spec->n_in, n_words,
+                            active_mask);
+        searu__mc_to_deg_anf(ws->target_deg_anf[0], ws->target_anf[0], ws, n_words);
     }
 
     if (!has_best) {
@@ -1453,7 +2313,7 @@ SEARU_MC_API bool searu_solve_mc_gf2(searu_mc_plan *out, const searu_mc_spec *sp
             uint32_t d_cap = best_plan.mult_depth - 1U;
             searu_mc_plan d_plan;
             if (searu__mc_search_k_depth(spec, ws, best_plan.num_and, d_cap, n_words, active_mask,
-                                         nl_var_mask, alg_deg, pair_l, pair_r, n_pairs,
+                                         nl_var_mask, alg_deg, is_sym, pair_l, pair_r, n_pairs,
                                          128U * scale, 6144U, &rng, &total_iters, &d_plan)) {
                 best_plan = d_plan;
             } else {
