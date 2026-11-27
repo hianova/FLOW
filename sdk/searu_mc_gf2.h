@@ -545,14 +545,113 @@ FLOW_FORCE_INL uint64_t searu__mc_eval_general(const searu_mc_spec *spec, searu_
     return ((uint64_t)err << 8U) | ((uint64_t)uncov << 4U) | (uint64_t)searu_popcnt64(dep_gates);
 }
 
+FLOW_FORCE_INL uint32_t searu__mc_dickson_quad(const uint64_t anf[4], uint32_t n_in,
+                                               uint32_t *opt_lhs, uint32_t *opt_rhs) {
+    uint8_t adj[SEARU_MC_MAX_IN];
+    for (uint32_t i = 0U; i < SEARU_MC_MAX_IN; ++i) {
+        adj[i] = 0U;
+    }
+    for (uint32_t p = 0U; p < n_in; ++p) {
+        for (uint32_t q = p + 1U; q < n_in; ++q) {
+            uint32_t s = (UINT32_C(1) << p) | (UINT32_C(1) << q);
+            if (((anf[s >> 6U] >> (s & 63U)) & UINT64_C(1)) != UINT64_C(0)) {
+                adj[p] = (uint8_t)(adj[p] | (UINT8_C(1) << q));
+                adj[q] = (uint8_t)(adj[q] | (UINT8_C(1) << p));
+            }
+        }
+    }
+
+    uint32_t r = 0U;
+    for (uint32_t step = 0U; step < (SEARU_MC_MAX_IN >> 1U); ++step) {
+        uint32_t p = n_in;
+        for (uint32_t i = 0U; i < n_in; ++i) {
+            if (adj[i] != 0U) {
+                p = i;
+                break;
+            }
+        }
+        if (p >= n_in) {
+            break;
+        }
+        uint32_t q = searu_ctz64((uint64_t)adj[p]);
+        uint32_t u = (uint32_t)adj[p] & ~(UINT32_C(1) << q);
+        uint32_t v = (uint32_t)adj[q] & ~(UINT32_C(1) << p);
+
+        if (opt_lhs != NULL && opt_rhs != NULL) {
+            opt_lhs[r] = (UINT32_C(1) << (1U + p)) ^ (v << 1U);
+            opt_rhs[r] = (UINT32_C(1) << (1U + q)) ^ (u << 1U);
+        }
+        ++r;
+
+        adj[p] = 0U;
+        adj[q] = 0U;
+        for (uint32_t a = 0U; a < n_in; ++a) {
+            if (a == p || a == q) {
+                continue;
+            }
+            adj[a] = (uint8_t)(adj[a] & ~((UINT8_C(1) << p) | (UINT8_C(1) << q)));
+            uint32_t va = (v >> a) & 1U;
+            uint32_t ua = (u >> a) & 1U;
+            for (uint32_t b = a + 1U; b < n_in; ++b) {
+                if (b == p || b == q) {
+                    continue;
+                }
+                uint32_t vb = (v >> b) & 1U;
+                uint32_t ub = (u >> b) & 1U;
+                uint32_t flip = (va & ub) ^ (vb & ua);
+                if (flip != 0U) {
+                    adj[a] = (uint8_t)(adj[a] ^ (UINT8_C(1) << b));
+                    adj[b] = (uint8_t)(adj[b] ^ (UINT8_C(1) << a));
+                }
+            }
+        }
+    }
+    return r;
+}
+
+FLOW_FORCE_INL uint32_t searu__mc_pick_masked(uint64_t rv, const uint32_t *bits, uint32_t n_bits,
+                                              uint32_t min_val) {
+    uint32_t m = 0U;
+    for (uint32_t i = 0U; i < n_bits; ++i) {
+        if (((rv >> (i & 31U)) & UINT64_C(1)) != UINT64_C(0)) {
+            m |= UINT32_C(1) << bits[i];
+        }
+    }
+    if (m <= min_val && n_bits > 0U) {
+        uint32_t start = (n_bits > 1U && bits[0] == 0U) ? 1U : 0U;
+        m |= UINT32_C(1) << bits[start + searu_Bounded_u32(rv >> 32U, n_bits - start)];
+    }
+    return m;
+}
+
 FLOW_FORCE_INL bool searu__mc_search_k_depth(const searu_mc_spec *spec, searu_mc_ws *ws, uint32_t K,
                                              uint32_t eff_max_d, uint32_t n_words,
-                                             const uint64_t active_mask[4], uint32_t n_res,
-                                             uint32_t n_it, uint64_t *rng_io,
+                                             const uint64_t active_mask[4], uint32_t nl_var_mask,
+                                             uint32_t alg_deg, const uint32_t pair_l[],
+                                             const uint32_t pair_r[], uint32_t n_pairs,
+                                             uint32_t n_res, uint32_t n_it, uint64_t *rng_io,
                                              uint32_t *total_iters_io, searu_mc_plan *out_plan) {
     uint64_t rng = *rng_io;
     uint32_t total_iters = *total_iters_io;
     bool solved_k = false;
+
+    uint32_t full_var_mask =
+        (spec->n_in < 32U) ? ((UINT32_C(1) << spec->n_in) - UINT32_C(1)) : UINT32_MAX;
+    bool all_vars_nl = (nl_var_mask == full_var_mask);
+    uint32_t var_bits[1U + SEARU_MC_MAX_IN];
+    uint32_t n_var_bits = 0U;
+    var_bits[n_var_bits++] = 0U; /* constant 1 */
+    for (uint32_t i = 0U; i < spec->n_in; ++i) {
+        if (((nl_var_mask >> i) & 1U) != 0U) {
+            var_bits[n_var_bits++] = 1U + i;
+        }
+    }
+    if (n_var_bits <= 1U) {
+        all_vars_nl = true;
+        for (uint32_t i = 0U; i < spec->n_in; ++i) {
+            var_bits[n_var_bits++] = 1U + i;
+        }
+    }
 
     for (uint32_t rs = 0U; rs < n_res && !solved_k; ++rs) {
         uint32_t L[SEARU_MC_MAX_AND];
@@ -561,10 +660,37 @@ FLOW_FORCE_INL bool searu__mc_search_k_depth(const searu_mc_spec *spec, searu_mc
         uint32_t bR[SEARU_MC_MAX_AND];
         uint32_t om[SEARU_MC_MAX_OUT];
         for (uint32_t k = 0U; k < K; ++k) {
-            uint32_t nb = 1U + spec->n_in + k;
-            uint32_t full_k = (UINT32_C(1) << nb) - UINT32_C(1);
-            L[k] = 2U + searu_Bounded_u32(searu_rng_next(&rng), full_k - 1U);
-            R[k] = 2U + searu_Bounded_u32(searu_rng_next(&rng), full_k - 1U);
+            if (all_vars_nl) {
+                uint32_t nb = 1U + spec->n_in + k;
+                uint32_t full_k = (UINT32_C(1) << nb) - UINT32_C(1);
+                L[k] = 2U + searu_Bounded_u32(searu_rng_next(&rng), full_k - 1U);
+                R[k] = 2U + searu_Bounded_u32(searu_rng_next(&rng), full_k - 1U);
+            } else {
+                uint32_t allowed[SEARU_MC_MAX_BASIS];
+                uint32_t n_all = 0U;
+                for (uint32_t j = 0U; j < n_var_bits; ++j) {
+                    allowed[n_all++] = var_bits[j];
+                }
+                for (uint32_t g = 0U; g < k; ++g) {
+                    allowed[n_all++] = 1U + spec->n_in + g;
+                }
+                if (rs == 0U && n_pairs > 0U) {
+                    uint32_t pidx =
+                        (k < n_pairs) ? k : searu_Bounded_u32(searu_rng_next(&rng), n_pairs);
+                    L[k] = pair_l[pidx];
+                    R[k] = pair_r[pidx];
+                    if (k > 0U && alg_deg >= 3U) {
+                        if ((k & 1U) != 0U) {
+                            L[k] ^= UINT32_C(1) << (1U + spec->n_in + (k - 1U));
+                        } else {
+                            R[k] ^= UINT32_C(1) << (1U + spec->n_in + (k - 1U));
+                        }
+                    }
+                } else {
+                    L[k] = searu__mc_pick_masked(searu_rng_next(&rng), allowed, n_all, 1U);
+                    R[k] = searu__mc_pick_masked(searu_rng_next(&rng), allowed, n_all, 1U);
+                }
+            }
             bL[k] = L[k];
             bR[k] = R[k];
         }
@@ -602,20 +728,45 @@ FLOW_FORCE_INL bool searu__mc_search_k_depth(const searu_mc_spec *spec, searu_mc
                 } else {
                     k = searu_Bounded_u32(rv >> 8U, K);
                 }
-                uint32_t nb = 1U + spec->n_in + k;
-                uint32_t full_k = (UINT32_C(1) << nb) - UINT32_C(1);
-                if (((rv >> 16U) & 7U) == 0U) {
-                    if (((rv >> 20U) & 1U) == 0U) {
-                        Lc[k] = 2U + searu_Bounded_u32(searu_rng_next(&rng), full_k - 1U);
+                if (all_vars_nl) {
+                    uint32_t nb = 1U + spec->n_in + k;
+                    uint32_t full_k = (UINT32_C(1) << nb) - UINT32_C(1);
+                    if (((rv >> 16U) & 7U) == 0U) {
+                        if (((rv >> 20U) & 1U) == 0U) {
+                            Lc[k] = 2U + searu_Bounded_u32(searu_rng_next(&rng), full_k - 1U);
+                        } else {
+                            Rc[k] = 2U + searu_Bounded_u32(searu_rng_next(&rng), full_k - 1U);
+                        }
                     } else {
-                        Rc[k] = 2U + searu_Bounded_u32(searu_rng_next(&rng), full_k - 1U);
+                        uint32_t bit = UINT32_C(1) << searu_Bounded_u32(rv >> 24U, nb);
+                        if (((rv >> 20U) & 1U) == 0U) {
+                            Lc[k] ^= bit;
+                        } else {
+                            Rc[k] ^= bit;
+                        }
                     }
                 } else {
-                    uint32_t bit = UINT32_C(1) << searu_Bounded_u32(rv >> 24U, nb);
-                    if (((rv >> 20U) & 1U) == 0U) {
-                        Lc[k] ^= bit;
+                    uint32_t allowed[SEARU_MC_MAX_BASIS];
+                    uint32_t n_all = 0U;
+                    for (uint32_t j = 0U; j < n_var_bits; ++j) {
+                        allowed[n_all++] = var_bits[j];
+                    }
+                    for (uint32_t g = 0U; g < k; ++g) {
+                        allowed[n_all++] = 1U + spec->n_in + g;
+                    }
+                    if (((rv >> 16U) & 7U) == 0U) {
+                        if (((rv >> 20U) & 1U) == 0U) {
+                            Lc[k] = searu__mc_pick_masked(searu_rng_next(&rng), allowed, n_all, 1U);
+                        } else {
+                            Rc[k] = searu__mc_pick_masked(searu_rng_next(&rng), allowed, n_all, 1U);
+                        }
                     } else {
-                        Rc[k] ^= bit;
+                        uint32_t bit = UINT32_C(1) << allowed[searu_Bounded_u32(rv >> 24U, n_all)];
+                        if (((rv >> 20U) & 1U) == 0U) {
+                            Lc[k] ^= bit;
+                        } else {
+                            Rc[k] ^= bit;
+                        }
                     }
                 }
             }
@@ -659,9 +810,24 @@ FLOW_FORCE_INL bool searu__mc_search_k_depth(const searu_mc_spec *spec, searu_mc
                         R[k] = bR[k];
                     }
                     uint32_t kk = searu_Bounded_u32(searu_rng_next(&rng), K);
-                    uint32_t nb = 1U + spec->n_in + kk;
-                    L[kk] ^= UINT32_C(1) << searu_Bounded_u32(searu_rng_next(&rng), nb);
-                    R[kk] ^= UINT32_C(1) << searu_Bounded_u32(searu_rng_next(&rng), nb);
+                    if (all_vars_nl) {
+                        uint32_t nb = 1U + spec->n_in + kk;
+                        L[kk] ^= UINT32_C(1) << searu_Bounded_u32(searu_rng_next(&rng), nb);
+                        R[kk] ^= UINT32_C(1) << searu_Bounded_u32(searu_rng_next(&rng), nb);
+                    } else {
+                        uint32_t allowed[SEARU_MC_MAX_BASIS];
+                        uint32_t n_all = 0U;
+                        for (uint32_t j = 0U; j < n_var_bits; ++j) {
+                            allowed[n_all++] = var_bits[j];
+                        }
+                        for (uint32_t g = 0U; g < kk; ++g) {
+                            allowed[n_all++] = 1U + spec->n_in + g;
+                        }
+                        L[kk] ^= UINT32_C(1)
+                                 << allowed[searu_Bounded_u32(searu_rng_next(&rng), n_all)];
+                        R[kk] ^= UINT32_C(1)
+                                 << allowed[searu_Bounded_u32(searu_rng_next(&rng), n_all)];
+                    }
                     cur_sc = searu__mc_eval_general(spec, ws, K, eff_max_d, n_words, active_mask, L,
                                                     R, NULL, NULL, om, &dead_g, &cur_err, &cur_dm);
                     stag = 0U;
@@ -1076,9 +1242,16 @@ SEARU_MC_API bool searu_solve_mc_gf2(searu_mc_plan *out, const searu_mc_spec *sp
         }
     }
 
-    /* Tier 2: General Multi-Depth SEARU x ANF-RREF Solver */
+    /* Tier 2: General Multi-Depth SEARU x ANF-RREF + Kyle/Dickson Algebraic Synthesis */
     uint32_t alg_deg = 0U;
     uint32_t nl_vecs = 0U;
+    uint32_t nl_var_mask = 0U;
+    uint32_t pair_score[8][8];
+    for (uint32_t a = 0U; a < 8U; ++a) {
+        for (uint32_t b = 0U; b < 8U; ++b) {
+            pair_score[a][b] = 0U;
+        }
+    }
     for (uint32_t o = 0U; o < spec->n_out; ++o) {
         uint64_t nl[4] = {UINT64_C(0), UINT64_C(0), UINT64_C(0), UINT64_C(0)};
         for (uint32_t s = 0U; s < n_states; ++s) {
@@ -1089,6 +1262,17 @@ SEARU_MC_API bool searu_solve_mc_gf2(searu_mc_plan *out, const searu_mc_spec *sp
                 }
                 if (d >= 2U) {
                     nl[s >> 6U] |= (UINT64_C(1) << (s & 63U));
+                    nl_var_mask |= s;
+                    for (uint32_t a = 0U; a < spec->n_in; ++a) {
+                        if (((s >> a) & 1U) == 0U) {
+                            continue;
+                        }
+                        for (uint32_t b = a + 1U; b < spec->n_in; ++b) {
+                            if (((s >> b) & 1U) != 0U) {
+                                pair_score[a][b] += d;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1110,6 +1294,9 @@ SEARU_MC_API bool searu_solve_mc_gf2(searu_mc_plan *out, const searu_mc_spec *sp
             ++nl_vecs;
         }
     }
+    if (nl_var_mask == 0U) {
+        nl_var_mask = (UINT32_C(1) << spec->n_in) - UINT32_C(1);
+    }
 
     uint32_t min_req_d = 0U;
     if (alg_deg >= 2U) {
@@ -1119,11 +1306,102 @@ SEARU_MC_API bool searu_solve_mc_gf2(searu_mc_plan *out, const searu_mc_spec *sp
             ++min_req_d;
         }
     }
-    uint32_t k_lb = (nl_vecs > 0U) ? nl_vecs : 1U;
-    if (k_lb > spec->max_and) {
+    if (spec->max_depth > 0U && spec->max_depth < min_req_d) {
         return false;
     }
-    if (spec->max_depth > 0U && spec->max_depth < min_req_d) {
+
+    /* Tier 1b: Exact Closed-Form Dickson Alternating Congruence for Single-Output Quadratic
+     * Functions */
+    if (alg_deg == 2U && spec->n_out == 1U) {
+        uint32_t dl[SEARU_MC_MAX_AND];
+        uint32_t dr[SEARU_MC_MAX_AND];
+        uint32_t r = searu__mc_dickson_quad(ws->target_anf[0], spec->n_in, dl, dr);
+        if (r > 0U && r <= spec->max_and) {
+            uint32_t dummy_dead = 0U, derr = 0U, dmax = 0U;
+            searu_mc_plan qplan;
+            for (uint32_t i = 0U; i < SEARU_MC_MAX_AND; ++i) {
+                qplan.and_lhs_mask[i] = 0U;
+                qplan.and_rhs_mask[i] = 0U;
+            }
+            for (uint32_t o = 0U; o < SEARU_MC_MAX_OUT; ++o) {
+                qplan.out_mask[o] = 0U;
+            }
+            qplan.num_and = r;
+            qplan.mult_depth = 1U;
+            qplan.iterations_run = 0U;
+            qplan.mode_used = 3U;
+            qplan.exact = false;
+            (void)searu__mc_eval_general(spec, ws, r, 1U, n_words, active_mask, dl, dr,
+                                         qplan.and_lhs_mask, qplan.and_rhs_mask, qplan.out_mask,
+                                         &dummy_dead, &derr, &dmax);
+            if (derr == 0U) {
+                searu__mc_prune_dead_and(spec, &qplan);
+                if (searu__mc_verify_plan(spec, ws, &qplan, n_words, active_mask,
+                                          &qplan.mult_depth)) {
+                    qplan.exact = true;
+                    *out = qplan;
+                    return true;
+                }
+            }
+        }
+    }
+
+    /* Extract top coupled variable pairs from nonlinear ANF support for Tier-2 seeding */
+    uint32_t pair_l[SEARU_MC_MAX_AND];
+    uint32_t pair_r[SEARU_MC_MAX_AND];
+    uint32_t n_pairs = 0U;
+    uint32_t pair_used_a[28];
+    uint32_t pair_used_b[28];
+    uint32_t pair_used_sc[28];
+    uint32_t n_cand_pairs = 0U;
+    for (uint32_t a = 0U; a < spec->n_in; ++a) {
+        for (uint32_t b = a + 1U; b < spec->n_in; ++b) {
+            if (pair_score[a][b] > 0U && n_cand_pairs < 28U) {
+                pair_used_a[n_cand_pairs] = a;
+                pair_used_b[n_cand_pairs] = b;
+                pair_used_sc[n_cand_pairs] = pair_score[a][b];
+                ++n_cand_pairs;
+            }
+        }
+    }
+    for (uint32_t k = 0U; k < n_cand_pairs && k < SEARU_MC_MAX_AND; ++k) {
+        uint32_t best_idx = k;
+        for (uint32_t j = k + 1U; j < n_cand_pairs; ++j) {
+            if (pair_used_sc[j] > pair_used_sc[best_idx]) {
+                best_idx = j;
+            }
+        }
+        if (best_idx != k) {
+            uint32_t ta = pair_used_a[k];
+            uint32_t tb = pair_used_b[k];
+            uint32_t ts = pair_used_sc[k];
+            pair_used_a[k] = pair_used_a[best_idx];
+            pair_used_b[k] = pair_used_b[best_idx];
+            pair_used_sc[k] = pair_used_sc[best_idx];
+            pair_used_a[best_idx] = ta;
+            pair_used_b[best_idx] = tb;
+            pair_used_sc[best_idx] = ts;
+        }
+        pair_l[n_pairs] = UINT32_C(1) << (1U + pair_used_a[k]);
+        pair_r[n_pairs] = UINT32_C(1) << (1U + pair_used_b[k]);
+        ++n_pairs;
+    }
+
+    /* Universal Sound Lower Bounds: quotient rank, Schnorr-Boyar degree bound (deg-1), Dickson
+     * bound */
+    uint32_t k_lb = (nl_vecs > 0U) ? nl_vecs : 1U;
+    if (alg_deg >= 2U && (alg_deg - 1U) > k_lb) {
+        k_lb = alg_deg - 1U;
+    }
+    if (alg_deg == 2U) {
+        for (uint32_t o = 0U; o < spec->n_out; ++o) {
+            uint32_t ro = searu__mc_dickson_quad(ws->target_anf[o], spec->n_in, NULL, NULL);
+            if (ro > k_lb) {
+                k_lb = ro;
+            }
+        }
+    }
+    if (k_lb > spec->max_and) {
         return false;
     }
 
@@ -1139,11 +1417,16 @@ SEARU_MC_API bool searu_solve_mc_gf2(searu_mc_plan *out, const searu_mc_spec *sp
     while (K <= spec->max_and) {
         uint32_t eff_max_d = (spec->max_depth > 0U) ? spec->max_depth : K;
         if (eff_max_d < min_req_d) {
-            break;
+            if (spec->max_depth > 0U) {
+                break;
+            }
+            K = min_req_d;
+            continue;
         }
         uint32_t n_res = tightening ? tight_restarts : scout_restarts;
         uint32_t n_it = tightening ? tight_iters : scout_iters;
         bool solved_k = searu__mc_search_k_depth(spec, ws, K, eff_max_d, n_words, active_mask,
+                                                 nl_var_mask, alg_deg, pair_l, pair_r, n_pairs,
                                                  n_res, n_it, &rng, &total_iters, &best_plan);
         if (solved_k) {
             has_best = true;
@@ -1170,6 +1453,7 @@ SEARU_MC_API bool searu_solve_mc_gf2(searu_mc_plan *out, const searu_mc_spec *sp
             uint32_t d_cap = best_plan.mult_depth - 1U;
             searu_mc_plan d_plan;
             if (searu__mc_search_k_depth(spec, ws, best_plan.num_and, d_cap, n_words, active_mask,
+                                         nl_var_mask, alg_deg, pair_l, pair_r, n_pairs,
                                          128U * scale, 6144U, &rng, &total_iters, &d_plan)) {
                 best_plan = d_plan;
             } else {
