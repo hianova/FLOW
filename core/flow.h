@@ -49,10 +49,10 @@ _Static_assert(sizeof(flow_cell) == 64U, "flow_cell must occupy exactly 64 bytes
 #endif
 
 #define FLOW_VERSION_MAJOR 10
-#define FLOW_VERSION_MINOR 0
+#define FLOW_VERSION_MINOR 1
 #define FLOW_VERSION_PATCH 0
 #ifndef FLOW_VERSION_STRING
-#define FLOW_VERSION_STRING "10.0.0"
+#define FLOW_VERSION_STRING "10.1.0"
 #endif
 
 #define FLOW_Q16_SHIFT        16U

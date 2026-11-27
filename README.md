@@ -1,8 +1,8 @@
-# FLOW (v10.0.0)
+# FLOW (v10.1.0)
 
-**FLOW** is a freestanding, zero-allocation, Pure-GPR 64-byte (`flow_cell = uint64_t[8]`) algebraic & verification substrate featuring a **Lean-free default toolchain**, SMT-LIB2 (`Z3`) formal miter equivalence proofs, WGSL 32-bit emission, and SEARU GF(2)/AIG circuit synthesis.
+**FLOW** is a freestanding, zero-allocation, Pure-GPR 64-byte (`flow_cell = uint64_t[8]`) algebraic & verification substrate featuring a **Lean-free default toolchain**, SMT-LIB2 (`Z3`) formal miter equivalence proofs, WGSL 32-bit emission, SEARU GF(2)/AIG circuit synthesis, and compact `"FIR2"` / `"FLWA"` wire codecs.
 
-## Architecture (`v10.0.0`)
+## Architecture (`v10.1.0`)
 
 ```
 tests/*.fspec, *.fasm  ──► sdk/flow_cli.c (Pure-C17 freestanding toolchain)
@@ -11,8 +11,9 @@ tests/*.fspec, *.fasm  ──► sdk/flow_cli.c (Pure-C17 freestanding toolchain
                               │      ├─ WebGPU 32-bit WGSL (.wgsl)
                               │      ├─ Z3 QF_LIA bound/overlap proof (.smt2)
                               │      └─ Opt-in Lean 4 certificate (.lean)
-                              ├──► sdk/flow_ir_asm.h + flow_ir_emit.h
-                              │      ├─ "FIR1" binary wire (.fir)
+                              ├──► sdk/flow_ir_asm.h + flow_ir_emit.h + flow_wire_pack.h
+                              │      ├─ "FIR1" canonical & "FIR2" packed wire (.fir/.fir2)
+                              │      ├─ "FLWA" sparse 64B cell arena codec (.flwa)
                               │      ├─ Pure-GPR C17 kernel (.h)
                               │      ├─ Z3 QF_BV formal miter proof (equiv -> unsat)
                               │      └─ Opt-in Lean 4 BitVec witness (.lean)
@@ -45,7 +46,9 @@ make test-all            # Runs zero-Lean gates + Lean theory + C17/Lean SCHEMA_
 - `flow schema check <in.fspec>` — Parse & validate `[arena]` or `[spec]`, print deterministic FNV-1a-64 `SCHEMA_HASH`.
 - `flow schema emit <c17|wgsl|smt2|lean> <in.fspec> <out>` — Emit C17 0-memcpy ABI header, 32-bit WGSL, Z3 `QF_LIA` proof, or opt-in Lean certificate.
 - `flow fir asm <in.fasm> <out.fir>` — Assemble SSA IR text into FNV-1a-64 sealed `"FIR1"` wire binary.
-- `flow fir emit <c17|smt2|lean> <in.fir> <out> [--name <sym>]` — Lower `"FIR1"` into Pure-GPR C17 kernel, Z3 `QF_BV` SMT2, or Lean `BitVec`.
+- `flow fir emit <c17|smt2|lean> <in.fir> <out> [--name <sym>]` — Lower `"FIR1"` / `"FIR2"` into Pure-GPR C17 kernel, Z3 `QF_BV` SMT2, or Lean `BitVec`.
 - `flow fir equiv <a.fir> <b.fir> <out.smt2>` — Generate formal `QF_BV` miter proof (`z3 <out.smt2>` prints `unsat` iff bit-exact across all inputs).
+- `flow fir pack <in.fir> <out.fir2>` / `flow fir unpack <in.fir2> <out.fir>` — Freestanding zero-heap `"FIR1"` ↔ `"FIR2"` canonical varint compression.
+- `flow arena pack <in.bin> <out.flwa>` / `flow arena unpack <in.flwa> <out.bin>` — Freestanding `"FLWA"` sparse 64B cell arena codec.
 - `flow fir-synth <in.fir> <out.fir> [--name <mod>] [--max-depth <D>] [--max-and <K>]` — SEARU GF(2)/AIG circuit optimization.
 - `flow self-opt [out_params.h]` / `flow searu-verify` / `flow verify <bundle.flow>` / `flow run <bundle.flow>`.

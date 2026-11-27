@@ -24,6 +24,8 @@ static flow_bundle_spec_t g_cli_spec;
 static flow_ir_asm_ctx_t g_cli_asm_ctx;
 static char g_cli_src[131072];
 static char g_cli_emit[262144];
+static uint8_t g_arena_raw[262144];
+static uint8_t g_arena_wire[294912];
 
 static void fmt_q16(int64_t v, char out[32]) {
     bool neg = (v < 0);
@@ -1841,6 +1843,21 @@ static int cmd_fir_synth(int argc, char **argv) {
     return 0;
 }
 
+static bool cli_read_bin_file(const char *path, uint8_t *dst, size_t cap, size_t *out_len) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) {
+        return false;
+    }
+    size_t n = fread(dst, 1U, cap, fp);
+    bool at_eof = (fgetc(fp) == EOF);
+    fclose(fp);
+    if (!at_eof) {
+        return false;
+    }
+    *out_len = n;
+    return true;
+}
+
 static bool cli_read_text_file(const char *path, char *dst, size_t cap, size_t *out_len) {
     FILE *fp = fopen(path, "rb");
     if (!fp) {
@@ -1974,10 +1991,44 @@ static int cmd_fir(int argc, char **argv) {
     if (argc < 5) {
         fprintf(stderr, "Usage:\n  flow fir asm <in.fasm> <out.fir>\n"
                         "  flow fir emit <c17|smt2|lean> <in.fir> <out> [--name <ident>]\n"
-                        "  flow fir equiv <a.fir> <b.fir> <out.smt2>\n");
+                        "  flow fir equiv <a.fir> <b.fir> <out.smt2>\n"
+                        "  flow fir pack <in.fir> <out.fir2>\n"
+                        "  flow fir unpack <in.fir2> <out.fir>\n");
         return 2;
     }
     const char *sub = argv[2];
+    if (strcmp(sub, "pack") == 0 && argc == 5) {
+        size_t in_len = 0U;
+        if (!cli_read_bin_file(argv[3], g_synth_buf, sizeof(g_synth_buf), &in_len) ||
+            !flow_ir_load_bytes(&g_synth_in, g_synth_buf, in_len)) {
+            fprintf(stderr, "fir pack: failed to load '%s'\n", argv[3]);
+            return 1;
+        }
+        size_t out_len = 0U;
+        if (!flow_ir_encode_packed_bytes(&g_synth_in, g_synth_buf, sizeof(g_synth_buf), &out_len) ||
+            !flow_ir_write_bytes_file(argv[4], g_synth_buf, out_len)) {
+            fprintf(stderr, "fir pack: failed to write '%s'\n", argv[4]);
+            return 1;
+        }
+        printf("  [FLOW-FIR-PACK] %s (%zu B) -> %s (%zu B)\n", argv[3], in_len, argv[4], out_len);
+        return 0;
+    }
+    if (strcmp(sub, "unpack") == 0 && argc == 5) {
+        size_t in_len = 0U;
+        if (!cli_read_bin_file(argv[3], g_synth_buf, sizeof(g_synth_buf), &in_len) ||
+            !flow_ir_load_bytes(&g_synth_in, g_synth_buf, in_len)) {
+            fprintf(stderr, "fir unpack: failed to load '%s'\n", argv[3]);
+            return 1;
+        }
+        size_t out_len = 0U;
+        if (!flow_ir_encode_bytes(&g_synth_in, g_synth_buf, sizeof(g_synth_buf), &out_len) ||
+            !flow_ir_write_bytes_file(argv[4], g_synth_buf, out_len)) {
+            fprintf(stderr, "fir unpack: failed to write '%s'\n", argv[4]);
+            return 1;
+        }
+        printf("  [FLOW-FIR-UNPACK] %s (%zu B) -> %s (%zu B)\n", argv[3], in_len, argv[4], out_len);
+        return 0;
+    }
     if (strcmp(sub, "asm") == 0 && argc == 5) {
         size_t src_len = 0U;
         if (!cli_read_text_file(argv[3], g_cli_src, sizeof(g_cli_src), &src_len)) {
@@ -2068,6 +2119,51 @@ static int cmd_fir(int argc, char **argv) {
     return 2;
 }
 
+static int cmd_arena(int argc, char **argv) {
+    if (argc != 5) {
+        fprintf(stderr, "Usage:\n  flow arena pack <in.bin> <out.flwa>\n"
+                        "  flow arena unpack <in.flwa> <out.bin>\n");
+        return 2;
+    }
+    const char *sub = argv[2];
+    if (strcmp(sub, "pack") == 0) {
+        size_t in_len = 0U;
+        if (!cli_read_bin_file(argv[3], g_arena_raw, sizeof(g_arena_raw), &in_len)) {
+            fprintf(stderr, "arena pack: failed to read '%s'\n", argv[3]);
+            return 1;
+        }
+        size_t out_len = 0U;
+        if (!flow_arena_pack_bytes(g_arena_raw, in_len, g_arena_wire, sizeof(g_arena_wire),
+                                   &out_len) ||
+            !flow_ir_write_bytes_file(argv[4], g_arena_wire, out_len)) {
+            fprintf(stderr, "arena pack: failed on '%s' (len=%zu)\n", argv[3], in_len);
+            return 1;
+        }
+        printf("  [FLOW-ARENA-PACK] %s (%zu cells, %zu B) -> %s (%zu B)\n", argv[3], in_len >> 6U,
+               in_len, argv[4], out_len);
+        return 0;
+    }
+    if (strcmp(sub, "unpack") == 0) {
+        size_t in_len = 0U;
+        if (!cli_read_bin_file(argv[3], g_arena_wire, sizeof(g_arena_wire), &in_len)) {
+            fprintf(stderr, "arena unpack: failed to read '%s'\n", argv[3]);
+            return 1;
+        }
+        size_t out_len = 0U;
+        if (!flow_arena_unpack_bytes(g_arena_wire, in_len, g_arena_raw, sizeof(g_arena_raw),
+                                     &out_len) ||
+            !flow_ir_write_bytes_file(argv[4], g_arena_raw, out_len)) {
+            fprintf(stderr, "arena unpack: failed on '%s'\n", argv[3]);
+            return 1;
+        }
+        printf("  [FLOW-ARENA-UNPACK] %s (%zu B) -> %s (%zu cells, %zu B)\n", argv[3], in_len,
+               argv[4], out_len >> 6U, out_len);
+        return 0;
+    }
+    fprintf(stderr, "arena: unknown subcommand '%s'\n", sub);
+    return 2;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0)) {
         printf("FLOW %s\n", FLOW_VERSION_STRING);
@@ -2084,6 +2180,9 @@ int main(int argc, char **argv) {
     }
     if (argc >= 3 && strcmp(argv[1], "fir") == 0) {
         return cmd_fir(argc, argv);
+    }
+    if (argc >= 3 && strcmp(argv[1], "arena") == 0) {
+        return cmd_arena(argc, argv);
     }
     if (argc >= 4 && strcmp(argv[1], "fir-synth") == 0) {
         return cmd_fir_synth(argc, argv);
@@ -2102,6 +2201,10 @@ int main(int argc, char **argv) {
             "  flow schema emit <c17|wgsl|smt2|lean> <in.fspec> <out>\n"
             "  flow fir asm <in.fasm> <out.fir>\n"
             "  flow fir emit <c17|smt2|lean> <in.fir> <out> [--name <ident>]\n"
-            "  flow fir equiv <a.fir> <b.fir> <out.smt2>\n");
+            "  flow fir equiv <a.fir> <b.fir> <out.smt2>\n"
+            "  flow fir pack <in.fir> <out.fir2>\n"
+            "  flow fir unpack <in.fir2> <out.fir>\n"
+            "  flow arena pack <in.bin> <out.flwa>\n"
+            "  flow arena unpack <in.flwa> <out.bin>\n");
     return 2;
 }
