@@ -193,6 +193,143 @@ static int check_fiber_discrimination_cases(void) {
     return 0;
 }
 
+static int check_fir2_pack_one(const char *path, bool require_4x_shrink) {
+    static uint8_t orig_buf[FLOW_IR_MAX_FILE_BYTES];
+    static uint8_t pk_buf[FLOW_IR_MAX_FILE_BYTES];
+    static uint8_t rt_buf[FLOW_IR_MAX_FILE_BYTES];
+    FILE *fp = fopen(path, "rb");
+    if (!fp) {
+        return 1;
+    }
+    size_t orig_len = fread(orig_buf, 1U, sizeof(orig_buf), fp);
+    int extra = fgetc(fp);
+    fclose(fp);
+    if (extra != EOF || orig_len <= FLOW_IR_HEADER_BYTES + 8U) {
+        return 2;
+    }
+    if (flow_ir_load_bytes_fiber(&g_p, orig_buf, orig_len) != FLOW_IR_FIBER_COMMITTED) {
+        return 3;
+    }
+    size_t pk_len = 0U;
+    if (!flow_ir_encode_packed_bytes(&g_p, pk_buf, sizeof(pk_buf), &pk_len) || pk_len == 0U) {
+        return 4;
+    }
+    if (require_4x_shrink && pk_len * 4U >= orig_len) {
+        return 5;
+    }
+    if (flow_ir_load_bytes_fiber(&g_q, pk_buf, pk_len) != FLOW_IR_FIBER_COMMITTED) {
+        return 6;
+    }
+    size_t rt_len = 0U;
+    if (!flow_ir_encode_bytes(&g_q, rt_buf, sizeof(rt_buf), &rt_len) || rt_len != orig_len) {
+        return 7;
+    }
+    for (size_t i = 0U; i < orig_len; ++i) {
+        if (rt_buf[i] != orig_buf[i]) {
+            return 8;
+        }
+    }
+    /* Negative FIR2 fiber discrimination checks */
+    pk_buf[pk_len - 1U] ^= UINT8_C(0x01);
+    if (flow_ir_load_bytes_fiber(&g_bad, pk_buf, pk_len) != FLOW_IR_FIBER_FALLBACK_MAC) {
+        return 9;
+    }
+    pk_buf[pk_len - 1U] ^= UINT8_C(0x01);
+    pk_buf[4] = UINT8_C(99);
+    if (flow_ir_load_bytes_fiber(&g_bad, pk_buf, pk_len) != FLOW_IR_FIBER_FALLBACK_FORMAT) {
+        return 10;
+    }
+    if (flow_ir_load_bytes_fiber(&g_bad, pk_buf, 10U) != FLOW_IR_FIBER_FALLBACK_BOUNDS) {
+        return 11;
+    }
+    return 0;
+}
+
+static int check_fir2_pack_cases(void) {
+    if (check_fir2_pack_one(IR_GATE_DIR "/synth_quad_a32.fir", true) != 0) {
+        return 1;
+    }
+    if (check_fir2_pack_one(IR_GATE_DIR "/synth_lut5.fir", false) != 0) {
+        return 2;
+    }
+    if (check_fir2_pack_one(IR_GATE_DIR "/synth_lin.fir", false) != 0) {
+        return 3;
+    }
+    if (check_fir2_pack_one(IR_GATE_DIR "/synth_cart.fir", false) != 0) {
+        return 4;
+    }
+    return 0;
+}
+
+static int check_flwa_arena_cases(void) {
+    static FLOW_ALIGN64 flow_cell src[256];
+    static FLOW_ALIGN64 flow_cell dst[256];
+    static uint8_t wire[32768];
+    flow_ir_wire_zero(src, sizeof(src));
+
+    /* All-zero 256-cell arena packs to exact 16B header + 8B FNV-1a trailer = 24B. */
+    size_t zlen = 0U;
+    uint32_t out_n = 0U;
+    if (!flow_arena_pack_cells(src, 256U, wire, sizeof(wire), &zlen) || zlen != 24U) {
+        return 1;
+    }
+    if (!flow_arena_unpack_cells(wire, zlen, dst, 256U, &out_n) || out_n != 256U) {
+        return 2;
+    }
+    for (size_t c = 0U; c < 256U; ++c) {
+        for (size_t w = 0U; w < 8U; ++w) {
+            if (dst[c][w] != UINT64_C(0)) {
+                return 3;
+            }
+        }
+    }
+
+    /* Sparse edge-value cells (0, 7, 255) spanning 0B/1B/4B/8B word encodings. */
+    src[0][0] = UINT64_C(0);
+    src[0][1] = UINT64_C(1);
+    src[0][2] = UINT64_C(0xFF);
+    src[0][3] = UINT64_C(0x100);
+    src[0][4] = UINT64_C(0xFFFFFFFF);
+    src[0][5] = UINT64_C(0x100000000);
+    src[0][6] = UINT64_MAX;
+    src[0][7] = UINT64_C(0xCAFEBABE12345678);
+    src[7][3] = UINT64_C(42);
+    src[255][7] = UINT64_C(0x9E3779B97F4A7C15);
+
+    size_t slen = 0U;
+    if (!flow_arena_pack_cells(src, 256U, wire, sizeof(wire), &slen) || slen >= 256U) {
+        return 4;
+    }
+    if (!flow_arena_unpack_cells(wire, slen, dst, 256U, &out_n) || out_n != 256U) {
+        return 5;
+    }
+    for (size_t c = 0U; c < 256U; ++c) {
+        for (size_t w = 0U; w < 8U; ++w) {
+            if (dst[c][w] != src[c][w]) {
+                return 6;
+            }
+        }
+    }
+
+    /* Negative FLWA validation checks. */
+    wire[slen - 1U] ^= UINT8_C(0x01);
+    if (flow_arena_unpack_cells(wire, slen, dst, 256U, &out_n)) {
+        return 7;
+    }
+    wire[slen - 1U] ^= UINT8_C(0x01);
+    if (flow_arena_unpack_cells(wire, slen - 1U, dst, 256U, &out_n)) {
+        return 8;
+    }
+    if (flow_arena_unpack_cells(wire, slen, dst, 128U, &out_n)) {
+        return 9;
+    }
+    size_t bad_len = 0U;
+    if (flow_arena_pack_bytes((const uint8_t *)src, 63U, wire, sizeof(wire), &bad_len)) {
+        return 10;
+    }
+    return 0;
+}
+
 int main(void) {
     synth_pkt_t pkt_in = {0xABU,
                           0x01U,
@@ -374,6 +511,16 @@ int main(void) {
         if (!flow_ir_emit_c17(&g_p, "g27_k", c17, sizeof(c17), &clen) || clen == 0U) {
             return 30;
         }
+    }
+
+    /* Check 28: Freestanding "FIR2" Packed-IR roundtrip, >=4x shrink & fiber checks */
+    if (check_fir2_pack_cases() != 0) {
+        return 31;
+    }
+
+    /* Check 29: Freestanding "FLWA" Sparse 64B Arena pack/unpack roundtrip & MAC checks */
+    if (check_flwa_arena_cases() != 0) {
+        return 32;
     }
     return 0;
 }

@@ -12,7 +12,7 @@ extern "C" {
 
 static inline bool flow_ir_load_file(flow_ir_prog_t *out, const char *path, uint8_t *scratch_buf,
                                      size_t scratch_cap) {
-    if (!out || !path || !scratch_buf || scratch_cap < FLOW_IR_HEADER_BYTES + 8U) {
+    if (!out || !path || !scratch_buf || scratch_cap < 16U) {
         return false;
     }
     FILE *fp = fopen(path, "rb");
@@ -48,6 +48,18 @@ static inline bool flow_ir_save_file(const flow_ir_prog_t *p, const char *path,
     }
     size_t len = 0U;
     if (!flow_ir_encode_bytes(p, scratch_buf, scratch_cap, &len)) {
+        return false;
+    }
+    return flow_ir_write_bytes_file(path, scratch_buf, len);
+}
+
+static inline bool flow_ir_save_packed_file(const flow_ir_prog_t *p, const char *path,
+                                            uint8_t *scratch_buf, size_t scratch_cap) {
+    if (!path) {
+        return false;
+    }
+    size_t len = 0U;
+    if (!flow_ir_encode_packed_bytes(p, scratch_buf, scratch_cap, &len)) {
         return false;
     }
     return flow_ir_write_bytes_file(path, scratch_buf, len);

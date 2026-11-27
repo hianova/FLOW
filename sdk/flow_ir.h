@@ -3,6 +3,7 @@
 
 #include "flow.h"
 #include "flow_ir_wire.h"
+#include "flow_wire_pack.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -133,17 +134,205 @@ static inline void flow_ir__copy_name24(char dst[24], const uint8_t src[24]) {
 static inline flow_ir_fiber_t flow_ir_validate_fiber(const flow_ir_prog_t *p);
 static inline bool flow_ir_validate(const flow_ir_prog_t *p);
 
+static inline flow_ir_fiber_t flow_ir__load_packed_bytes_fiber(flow_ir_prog_t *out,
+                                                               const uint8_t *buf, size_t len) {
+    if (len < 14U) {
+        return FLOW_IR_FIBER_FALLBACK_BOUNDS;
+    }
+    if (flow_ir__read_le32(buf + 0U) != FLOW_IR_PACK_MAGIC || buf[4] != FLOW_IR_PACK_VERSION ||
+        (buf[5] & UINT8_C(0xFE)) != UINT8_C(0)) {
+        return FLOW_IR_FIBER_FALLBACK_FORMAT;
+    }
+
+    size_t body_len = len - 8U;
+    uint64_t expected_hash = flow_ir__read_le64(buf + body_len);
+    uint64_t actual_hash = flow_ir__fnv1a64(buf, body_len);
+    if (expected_hash != actual_hash) {
+        return FLOW_IR_FIBER_FALLBACK_MAC;
+    }
+    out->fnv1a = actual_hash;
+    out->mult =
+        ((buf[5] & UINT8_C(1)) != UINT8_C(0)) ? FLOW_IR_MULT_CARTESIAN : FLOW_IR_MULT_LINEAR;
+
+    size_t pos = 6U;
+    uint32_t nlen_u32 = 0U;
+    uint8_t nlen_b = 0U;
+    if (!flow_wire_get_varu32(buf, body_len, &pos, &out->flags) ||
+        !flow_wire_get_varu32(buf, body_len, &pos, &out->num_inputs) ||
+        !flow_wire_get_varu32(buf, body_len, &pos, &out->num_outputs) ||
+        !flow_wire_get_varu32(buf, body_len, &pos, &out->num_ops) ||
+        !flow_wire_get_varu32(buf, body_len, &pos, &out->num_lut_u64) ||
+        !flow_wire_get_u8(buf, body_len, &pos, &nlen_b)) {
+        return FLOW_IR_FIBER_FALLBACK_BOUNDS;
+    }
+    if (out->num_inputs == 0U || out->num_inputs > FLOW_IR_MAX_IO || out->num_outputs == 0U ||
+        out->num_outputs > FLOW_IR_MAX_IO || out->num_ops > FLOW_IR_MAX_OPS ||
+        out->num_lut_u64 > FLOW_IR_MAX_LUT_U64) {
+        return FLOW_IR_FIBER_FALLBACK_BOUNDS;
+    }
+    out->num_vals = out->num_inputs + out->num_ops;
+    if (out->num_vals == 0U || out->num_vals > FLOW_IR_MAX_VALS) {
+        return FLOW_IR_FIBER_FALLBACK_BOUNDS;
+    }
+    nlen_u32 = (uint32_t)nlen_b;
+    if (nlen_u32 == 0U || nlen_u32 > 23U) {
+        return FLOW_IR_FIBER_FALLBACK_FORMAT;
+    }
+    if (pos + (size_t)nlen_u32 > body_len) {
+        return FLOW_IR_FIBER_FALLBACK_BOUNDS;
+    }
+    for (uint32_t i = 0U; i < nlen_u32; ++i) {
+        out->name[i] = (char)buf[pos + (size_t)i];
+    }
+    out->name[nlen_u32] = '\0';
+    pos += (size_t)nlen_u32;
+
+    uint32_t max_w = (out->mult == FLOW_IR_MULT_LINEAR) ? 256U : 512U;
+    uint32_t prev_w = 1U;
+    for (uint32_t i = 0U; i < out->num_vals; ++i) {
+        uint8_t vtag = 0U;
+        if (!flow_wire_get_u8(buf, body_len, &pos, &vtag)) {
+            return FLOW_IR_FIBER_FALLBACK_BOUNDS;
+        }
+        if ((vtag & UINT8_C(0x80)) != UINT8_C(0)) {
+            return FLOW_IR_FIBER_FALLBACK_FORMAT;
+        }
+        uint32_t is_cl = (uint32_t)(vtag & UINT8_C(1));
+        uint32_t same_w = (uint32_t)((vtag >> 1U) & UINT8_C(1));
+        uint32_t vnlen = (uint32_t)((vtag >> 2U) & UINT8_C(0x1F));
+        if (vnlen > 23U) {
+            return FLOW_IR_FIBER_FALLBACK_FORMAT;
+        }
+        uint32_t w = prev_w;
+        if (same_w == 0U) {
+            if (!flow_wire_get_varu32(buf, body_len, &pos, &w)) {
+                return FLOW_IR_FIBER_FALLBACK_BOUNDS;
+            }
+            prev_w = w;
+        }
+        if (w == 0U || w > max_w) {
+            return FLOW_IR_FIBER_FALLBACK_WIDTH;
+        }
+        if (pos + (size_t)vnlen > body_len) {
+            return FLOW_IR_FIBER_FALLBACK_BOUNDS;
+        }
+        out->vals[i].width = (uint16_t)w;
+        out->vals[i].is_classical = (uint8_t)is_cl;
+        for (uint32_t c = 0U; c < vnlen; ++c) {
+            out->vals[i].name[c] = (char)buf[pos + (size_t)c];
+        }
+        out->vals[i].name[vnlen] = '\0';
+        pos += (size_t)vnlen;
+    }
+
+    for (uint32_t i = 0U; i < out->num_inputs; ++i) {
+        out->inputs[i] = i;
+    }
+    for (uint32_t i = 0U; i < out->num_outputs; ++i) {
+        uint32_t oid = 0U;
+        if (!flow_wire_get_varu32(buf, body_len, &pos, &oid)) {
+            return FLOW_IR_FIBER_FALLBACK_BOUNDS;
+        }
+        if (oid >= out->num_vals) {
+            return FLOW_IR_FIBER_FALLBACK_SSA;
+        }
+        out->outputs[i] = oid;
+    }
+
+    uint32_t cur_lut_off = 0U;
+    for (uint32_t i = 0U; i < out->num_ops; ++i) {
+        uint8_t ka = 0U;
+        uint8_t pmask = 0U;
+        if (!flow_wire_get_u8(buf, body_len, &pos, &ka) ||
+            !flow_wire_get_u8(buf, body_len, &pos, &pmask)) {
+            return FLOW_IR_FIBER_FALLBACK_BOUNDS;
+        }
+        uint16_t kind = (uint16_t)(ka & UINT8_C(0x1F));
+        uint16_t num_ins = (uint16_t)((ka >> 5U) & UINT8_C(0x07));
+        if (kind < FLOW_IR_OP_CONST_U64 || kind > FLOW_IR_OP_STAGE_PIPE ||
+            (pmask & UINT8_C(0xE0)) != UINT8_C(0)) {
+            return FLOW_IR_FIBER_FALLBACK_FORMAT;
+        }
+        if (out->mult == FLOW_IR_MULT_LINEAR && !flow_ir_op_is_linear_admissible(kind)) {
+            return FLOW_IR_FIBER_FALLBACK_MULT;
+        }
+        if (num_ins > FLOW_IR_MAX_INS) {
+            return FLOW_IR_FIBER_FALLBACK_ARITY;
+        }
+
+        flow_ir_op_t *op = &out->ops[i];
+        op->kind = kind;
+        op->num_ins = num_ins;
+        op->out_val = out->num_inputs + i;
+        for (uint16_t k = 0U; k < num_ins; ++k) {
+            uint32_t dist = 0U;
+            if (!flow_wire_get_varu32(buf, body_len, &pos, &dist)) {
+                return FLOW_IR_FIBER_FALLBACK_BOUNDS;
+            }
+            if (dist >= op->out_val) {
+                return FLOW_IR_FIBER_FALLBACK_SSA;
+            }
+            op->ins[k] = (op->out_val - 1U) - dist;
+        }
+        op->lut_off = cur_lut_off;
+        op->lut_len = 0U;
+        if ((pmask & UINT8_C(1)) != UINT8_C(0)) {
+            if (!flow_wire_get_varu32(buf, body_len, &pos, &op->lut_len)) {
+                return FLOW_IR_FIBER_FALLBACK_BOUNDS;
+            }
+            if ((uint64_t)cur_lut_off + (uint64_t)op->lut_len > (uint64_t)out->num_lut_u64) {
+                return FLOW_IR_FIBER_FALLBACK_LUT;
+            }
+            cur_lut_off += op->lut_len;
+        }
+        if ((pmask & UINT8_C(2)) != UINT8_C(0) &&
+            !flow_wire_get_varu64(buf, body_len, &pos, &op->p0)) {
+            return FLOW_IR_FIBER_FALLBACK_BOUNDS;
+        }
+        if ((pmask & UINT8_C(4)) != UINT8_C(0) &&
+            !flow_wire_get_varu64(buf, body_len, &pos, &op->p1)) {
+            return FLOW_IR_FIBER_FALLBACK_BOUNDS;
+        }
+        if ((pmask & UINT8_C(8)) != UINT8_C(0) &&
+            !flow_wire_get_varu64(buf, body_len, &pos, &op->p2)) {
+            return FLOW_IR_FIBER_FALLBACK_BOUNDS;
+        }
+        if ((pmask & UINT8_C(16)) != UINT8_C(0) &&
+            !flow_wire_get_varu64(buf, body_len, &pos, &op->p3)) {
+            return FLOW_IR_FIBER_FALLBACK_BOUNDS;
+        }
+    }
+
+    for (uint32_t i = 0U; i < out->num_lut_u64; ++i) {
+        if (!flow_wire_get_varu64(buf, body_len, &pos, &out->lut_pool[i])) {
+            return FLOW_IR_FIBER_FALLBACK_BOUNDS;
+        }
+    }
+    if (pos != body_len) {
+        return FLOW_IR_FIBER_FALLBACK_BOUNDS;
+    }
+    return flow_ir_validate_fiber(out);
+}
+
 static inline flow_ir_fiber_t flow_ir_load_bytes_fiber(flow_ir_prog_t *out, const uint8_t *buf,
                                                        size_t len) {
     if (!out || !buf) {
         return FLOW_IR_FIBER_FALLBACK_NULL;
+    }
+    if (len < 14U) {
+        return FLOW_IR_FIBER_FALLBACK_BOUNDS;
+    }
+    uint32_t magic = flow_ir__read_le32(buf + 0U);
+    if (magic == FLOW_IR_PACK_MAGIC) {
+        flow_ir__zero(out, sizeof(*out));
+        return flow_ir__load_packed_bytes_fiber(out, buf, len);
     }
     if (len < FLOW_IR_HEADER_BYTES + 8U) {
         return FLOW_IR_FIBER_FALLBACK_BOUNDS;
     }
     flow_ir__zero(out, sizeof(*out));
 
-    if (flow_ir__read_le32(buf + 0U) != FLOW_IR_MAGIC) {
+    if (magic != FLOW_IR_MAGIC) {
         return FLOW_IR_FIBER_FALLBACK_FORMAT;
     }
     if (flow_ir__read_le32(buf + 4U) != FLOW_IR_VERSION) {
@@ -757,6 +946,145 @@ static inline bool flow_ir_encode_bytes(const flow_ir_prog_t *p, uint8_t *buf, s
         }
     }
     *out_len = flow_ir_wire_seal_trailer(buf, body_len);
+    return true;
+}
+
+static inline bool flow_ir_encode_packed_bytes(const flow_ir_prog_t *p, uint8_t *buf, size_t cap,
+                                               size_t *out_len) {
+    if (!flow_ir_validate(p) || !buf || !out_len || cap < 14U) {
+        return false;
+    }
+    uint32_t lut_total = 0U;
+    for (uint32_t i = 0U; i < p->num_ops; ++i) {
+        lut_total += p->ops[i].lut_len;
+    }
+    if (lut_total > FLOW_IR_MAX_LUT_U64) {
+        return false;
+    }
+
+    size_t body_cap = cap - 8U;
+    flow_ir_wire_write_le32(buf + 0U, FLOW_IR_PACK_MAGIC);
+    buf[4] = FLOW_IR_PACK_VERSION;
+    buf[5] = (p->mult == FLOW_IR_MULT_CARTESIAN) ? UINT8_C(1) : UINT8_C(0);
+    size_t pos = 6U;
+
+    uint32_t mod_nlen = 0U;
+    while (mod_nlen < 23U && p->name[mod_nlen] != '\0') {
+        mod_nlen += 1U;
+    }
+    if (mod_nlen == 0U || !flow_wire_put_varu32(buf, body_cap, &pos, p->flags) ||
+        !flow_wire_put_varu32(buf, body_cap, &pos, p->num_inputs) ||
+        !flow_wire_put_varu32(buf, body_cap, &pos, p->num_outputs) ||
+        !flow_wire_put_varu32(buf, body_cap, &pos, p->num_ops) ||
+        !flow_wire_put_varu32(buf, body_cap, &pos, lut_total) ||
+        !flow_wire_put_u8(buf, body_cap, &pos, (uint8_t)mod_nlen)) {
+        return false;
+    }
+    if (pos + (size_t)mod_nlen > body_cap) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < mod_nlen; ++i) {
+        buf[pos + (size_t)i] = (uint8_t)p->name[i];
+    }
+    pos += (size_t)mod_nlen;
+
+    uint32_t prev_w = 1U;
+    for (uint32_t i = 0U; i < p->num_vals; ++i) {
+        uint32_t vnlen = 0U;
+        while (vnlen < 23U && p->vals[i].name[vnlen] != '\0') {
+            vnlen += 1U;
+        }
+        uint32_t w = (uint32_t)p->vals[i].width;
+        uint32_t same_w = (w == prev_w) ? 1U : 0U;
+        uint32_t is_cl = (p->vals[i].is_classical != 0U) ? 1U : 0U;
+        uint8_t vtag = (uint8_t)(is_cl | (same_w << 1U) | (vnlen << 2U));
+        if (!flow_wire_put_u8(buf, body_cap, &pos, vtag)) {
+            return false;
+        }
+        if (same_w == 0U) {
+            if (!flow_wire_put_varu32(buf, body_cap, &pos, w)) {
+                return false;
+            }
+            prev_w = w;
+        }
+        if (pos + (size_t)vnlen > body_cap) {
+            return false;
+        }
+        for (uint32_t c = 0U; c < vnlen; ++c) {
+            buf[pos + (size_t)c] = (uint8_t)p->vals[i].name[c];
+        }
+        pos += (size_t)vnlen;
+    }
+
+    for (uint32_t i = 0U; i < p->num_outputs; ++i) {
+        if (!flow_wire_put_varu32(buf, body_cap, &pos, p->outputs[i])) {
+            return false;
+        }
+    }
+
+    for (uint32_t i = 0U; i < p->num_ops; ++i) {
+        const flow_ir_op_t *op = &p->ops[i];
+        uint32_t kind_u = (uint32_t)op->kind & 0x1FU;
+        uint32_t nins_u = (uint32_t)op->num_ins & 0x07U;
+        uint8_t ka = (uint8_t)(kind_u | (nins_u << 5U));
+        uint8_t pmask = 0U;
+        if (op->lut_len > 0U) {
+            pmask |= UINT8_C(1);
+        }
+        if (op->p0 != UINT64_C(0)) {
+            pmask |= UINT8_C(2);
+        }
+        if (op->p1 != UINT64_C(0)) {
+            pmask |= UINT8_C(4);
+        }
+        if (op->p2 != UINT64_C(0)) {
+            pmask |= UINT8_C(8);
+        }
+        if (op->p3 != UINT64_C(0)) {
+            pmask |= UINT8_C(16);
+        }
+        if (!flow_wire_put_u8(buf, body_cap, &pos, ka) ||
+            !flow_wire_put_u8(buf, body_cap, &pos, pmask)) {
+            return false;
+        }
+        for (uint16_t k = 0U; k < op->num_ins; ++k) {
+            uint32_t dist = (op->out_val - 1U) - op->ins[k];
+            if (!flow_wire_put_varu32(buf, body_cap, &pos, dist)) {
+                return false;
+            }
+        }
+        if ((pmask & UINT8_C(1)) != UINT8_C(0) &&
+            !flow_wire_put_varu32(buf, body_cap, &pos, op->lut_len)) {
+            return false;
+        }
+        if ((pmask & UINT8_C(2)) != UINT8_C(0) &&
+            !flow_wire_put_varu64(buf, body_cap, &pos, op->p0)) {
+            return false;
+        }
+        if ((pmask & UINT8_C(4)) != UINT8_C(0) &&
+            !flow_wire_put_varu64(buf, body_cap, &pos, op->p1)) {
+            return false;
+        }
+        if ((pmask & UINT8_C(8)) != UINT8_C(0) &&
+            !flow_wire_put_varu64(buf, body_cap, &pos, op->p2)) {
+            return false;
+        }
+        if ((pmask & UINT8_C(16)) != UINT8_C(0) &&
+            !flow_wire_put_varu64(buf, body_cap, &pos, op->p3)) {
+            return false;
+        }
+    }
+
+    for (uint32_t i = 0U; i < p->num_ops; ++i) {
+        const flow_ir_op_t *op = &p->ops[i];
+        for (uint32_t j = 0U; j < op->lut_len; ++j) {
+            if (!flow_wire_put_varu64(buf, body_cap, &pos, p->lut_pool[op->lut_off + j])) {
+                return false;
+            }
+        }
+    }
+
+    *out_len = flow_ir_wire_seal_trailer(buf, pos);
     return true;
 }
 
