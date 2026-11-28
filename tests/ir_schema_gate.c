@@ -3,6 +3,8 @@
 #include "flow_ir_emit.h"
 #include "flow_ir_io.h"
 #include "flow_schema.h"
+#include "flow_snf_ring0.h"
+#include "flow_wire_pack.h"
 #include "synth_arena_abi.h"
 #include "synth_bundle_abi.h"
 
@@ -521,6 +523,64 @@ int main(void) {
     /* Check 29: Freestanding "FLWA" Sparse 64B Arena pack/unpack roundtrip & MAC checks */
     if (check_flwa_arena_cases() != 0) {
         return 32;
+    }
+
+    /* Check 30: Compact "rec4" wire record + Ring-0 SNF/homology (RP^2 Z/2Z torsion & broken d^2)
+     */
+    {
+        static const uint32_t k_rec_magic = UINT32_C(0x31434552);
+        flow_wire_rec4_t rec = {2U,  7U, 0x05U, 0U, {-123456789LL, 0LL, 42LL, INT64_MIN + 1LL},
+                                0ULL};
+        uint64_t expected_tag = flow_wire_rec4_compute_tag(k_rec_magic, 1U, &rec);
+        uint8_t rbuf[FLOW_WIRE_REC4_MAX_BYTES];
+        size_t rlen = 0U;
+        if (expected_tag == 0ULL ||
+            !flow_wire_rec4_encode(k_rec_magic, 1U, &rec, rbuf, sizeof(rbuf), &rlen) ||
+            rlen < FLOW_WIRE_REC4_MIN_BYTES) {
+            return 33;
+        }
+        flow_wire_rec4_t dec = {0};
+        if (!flow_wire_rec4_decode(k_rec_magic, 1U, rbuf, rlen, &dec) || dec.tag != expected_tag ||
+            dec.kind != rec.kind || dec.preset_id != rec.preset_id ||
+            dec.status_flags != rec.status_flags || dec.invariants[0] != rec.invariants[0] ||
+            dec.invariants[3] != rec.invariants[3]) {
+            return 34;
+        }
+        rbuf[0] ^= 1U;
+        if (flow_wire_rec4_decode(k_rec_magic, 1U, rbuf, rlen, &dec)) {
+            return 35;
+        }
+        rbuf[0] ^= 1U;
+        rbuf[rlen - 1U] ^= 1U;
+        if (flow_wire_rec4_decode(k_rec_magic, 1U, rbuf, rlen, &dec) ||
+            flow_wire_rec4_decode(k_rec_magic, 1U, rbuf, rlen - 1U, &dec)) {
+            return 36;
+        }
+
+        const int64_t rp2_d1[1] = {0};
+        const int64_t rp2_d2[1] = {2};
+        const uint32_t f_cnt[FLOW_CX_MAX_DIMS] = {1U, 1U, 1U, 0U, 0U};
+        const int64_t *const d_ptrs[4] = {rp2_d1, rp2_d2, NULL, NULL};
+        uint32_t csq = 0U, ep = 0U, tcnt = 0U;
+        int32_t ef = 0, eb = 0;
+        uint32_t betti[FLOW_CX_MAX_DIMS] = {0};
+        uint32_t tdim[FLOW_SNF_MAX_N] = {0};
+        uint64_t tord[FLOW_SNF_MAX_N] = {0};
+        if (flow_compute_homology_raw(2U, 16U, 16U, f_cnt, d_ptrs, &csq, &ep, &tcnt, &ef, &eb,
+                                      betti, tdim, tord) != 0 ||
+            csq != 1U || ep != 1U || ef != 1 || betti[0] != 1U || betti[1] != 0U ||
+            betti[2] != 0U || tcnt != 1U || tdim[0] != 1U || tord[0] != 2ULL) {
+            return 37;
+        }
+        const int64_t bad_d1[4] = {-1, 1, 1, -1};
+        const int64_t bad_d2[2] = {1, 0};
+        const uint32_t bad_f[FLOW_CX_MAX_DIMS] = {2U, 2U, 1U, 0U, 0U};
+        const int64_t *const bad_ptrs[4] = {bad_d1, bad_d2, NULL, NULL};
+        if (flow_compute_homology_raw(2U, 16U, 16U, bad_f, bad_ptrs, &csq, &ep, &tcnt, &ef, &eb,
+                                      betti, tdim, tord) != 0 ||
+            csq != 0U) {
+            return 38;
+        }
     }
     return 0;
 }

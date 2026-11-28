@@ -362,6 +362,126 @@ static inline bool flow_arena_unpack_cells(const uint8_t *in, size_t in_len, uin
     return true;
 }
 
+/* ============================================================================
+ * Compact Canonical 4-Invariant Record Codec (5B Magic+Ver + Varints + FNV64)
+ * ============================================================================ */
+
+#define FLOW_WIRE_REC4_HEADER_BYTES 5U
+#define FLOW_WIRE_REC4_TAG_BYTES    8U
+#define FLOW_WIRE_REC4_MIN_BYTES    20U
+#define FLOW_WIRE_REC4_MAX_BYTES    80U
+
+typedef struct {
+    uint32_t kind;
+    uint32_t preset_id;
+    uint32_t status_flags;
+    uint32_t pad;
+    int64_t invariants[4];
+    uint64_t tag;
+} flow_wire_rec4_t;
+
+static inline uint64_t flow_wire_zigzag_encode(int64_t v) {
+    uint64_t uv = (uint64_t)v;
+    uint64_t mask = (v < 0) ? ~UINT64_C(0) : UINT64_C(0);
+    return (uv << 1U) ^ mask;
+}
+
+static inline int64_t flow_wire_zigzag_decode(uint64_t zz) {
+    uint64_t mask = UINT64_C(0) - (zz & UINT64_C(1));
+    return (int64_t)((zz >> 1U) ^ mask);
+}
+
+static inline bool flow_wire_rec4_encode(uint32_t magic, uint8_t version,
+                                         const flow_wire_rec4_t *rec, uint8_t *out, size_t out_cap,
+                                         size_t *out_len) {
+    if (!rec || !out || !out_len) {
+        return false;
+    }
+    if (out_cap < (size_t)FLOW_WIRE_REC4_HEADER_BYTES + (size_t)FLOW_WIRE_REC4_TAG_BYTES) {
+        return false;
+    }
+    size_t body_cap = out_cap - (size_t)FLOW_WIRE_REC4_TAG_BYTES;
+    flow_ir_wire_write_le32(out + 0U, magic);
+    out[4] = version;
+    size_t pos = (size_t)FLOW_WIRE_REC4_HEADER_BYTES;
+    if (!flow_wire_put_varu64(out, body_cap, &pos, (uint64_t)rec->kind) ||
+        !flow_wire_put_varu64(out, body_cap, &pos, (uint64_t)rec->preset_id) ||
+        !flow_wire_put_varu64(out, body_cap, &pos, (uint64_t)rec->status_flags)) {
+        return false;
+    }
+    for (size_t i = 0U; i < 4U; ++i) {
+        if (!flow_wire_put_varu64(out, body_cap, &pos,
+                                  flow_wire_zigzag_encode(rec->invariants[i]))) {
+            return false;
+        }
+    }
+    *out_len = flow_ir_wire_seal_trailer(out, pos);
+    return true;
+}
+
+static inline uint64_t flow_wire_rec4_compute_tag(uint32_t magic, uint8_t version,
+                                                  const flow_wire_rec4_t *rec) {
+    uint8_t tmp[FLOW_WIRE_REC4_MAX_BYTES];
+    size_t wlen = 0U;
+    if (!flow_wire_rec4_encode(magic, version, rec, tmp, sizeof(tmp), &wlen) ||
+        wlen < (size_t)FLOW_WIRE_REC4_TAG_BYTES) {
+        return UINT64_C(0);
+    }
+    return flow_ir_wire_read_le64(tmp + (wlen - (size_t)FLOW_WIRE_REC4_TAG_BYTES));
+}
+
+static inline bool flow_wire_rec4_decode(uint32_t magic, uint8_t version, const uint8_t *in,
+                                         size_t in_len, flow_wire_rec4_t *out) {
+    if (!in || !out) {
+        return false;
+    }
+    if (in_len < (size_t)FLOW_WIRE_REC4_MIN_BYTES) {
+        return false;
+    }
+    if (flow_ir_wire_read_le32(in + 0U) != magic || in[4] != version) {
+        return false;
+    }
+    if (in_len > (size_t)FLOW_WIRE_REC4_MAX_BYTES) {
+        return false;
+    }
+    size_t body_len = in_len - (size_t)FLOW_WIRE_REC4_TAG_BYTES;
+    uint64_t expected_tag = flow_ir_wire_fnv1a64(in, body_len);
+    uint64_t got_tag = flow_ir_wire_read_le64(in + body_len);
+    if (got_tag != expected_tag) {
+        return false;
+    }
+
+    size_t pos = (size_t)FLOW_WIRE_REC4_HEADER_BYTES;
+    uint64_t kind64 = UINT64_C(0);
+    uint64_t id64 = UINT64_C(0);
+    uint64_t flags64 = UINT64_C(0);
+    if (!flow_wire_get_varu64(in, body_len, &pos, &kind64) || kind64 > (uint64_t)UINT32_MAX ||
+        !flow_wire_get_varu64(in, body_len, &pos, &id64) || id64 > (uint64_t)UINT32_MAX ||
+        !flow_wire_get_varu64(in, body_len, &pos, &flags64) || flags64 > (uint64_t)UINT32_MAX) {
+        return false;
+    }
+    int64_t inv[4] = {0, 0, 0, 0};
+    for (size_t i = 0U; i < 4U; ++i) {
+        uint64_t zz = UINT64_C(0);
+        if (!flow_wire_get_varu64(in, body_len, &pos, &zz)) {
+            return false;
+        }
+        inv[i] = flow_wire_zigzag_decode(zz);
+    }
+    if (pos != body_len) {
+        return false;
+    }
+    out->kind = (uint32_t)kind64;
+    out->preset_id = (uint32_t)id64;
+    out->status_flags = (uint32_t)flags64;
+    out->pad = UINT32_C(0);
+    for (size_t i = 0U; i < 4U; ++i) {
+        out->invariants[i] = inv[i];
+    }
+    out->tag = got_tag;
+    return true;
+}
+
 #ifdef __cplusplus
 }
 #endif

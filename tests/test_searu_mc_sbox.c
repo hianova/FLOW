@@ -283,15 +283,35 @@ static int test_certified_mc4_sboxes(void) {
     } mc4_witness_t;
 
     static const mc4_witness_t k_wits[5] = {
-        {"GIFT_4bit", 3U, {2U, 16U, 62U, 38U}, {10U, 38U, 66U, 116U}, {0x11bU, 0x13cU, 0x1c8U, 0x42U},
+        {"GIFT_4bit",
+         3U,
+         {2U, 16U, 62U, 38U},
+         {10U, 38U, 66U, 116U},
+         {0x11bU, 0x13cU, 0x1c8U, 0x42U},
          {UINT64_C(0x1ee1), UINT64_C(0x8d72), UINT64_C(0x9a3c), UINT64_C(0xc6aa)}},
-        {"RECTANGLE_4bit", 2U, {2U, 4U, 52U, 70U}, {6U, 16U, 76U, 122U}, {0x38U, 0x4fU, 0xffU, 0x114U},
+        {"RECTANGLE_4bit",
+         2U,
+         {2U, 4U, 52U, 70U},
+         {6U, 16U, 76U, 122U},
+         {0x38U, 0x4fU, 0xffU, 0x114U},
          {UINT64_C(0x2dd2), UINT64_C(0xa569), UINT64_C(0x6867), UINT64_C(0x39ac)}},
-        {"Piccolo_4bit", 2U, {8U, 52U, 10U, 26U}, {12U, 60U, 58U, 52U}, {0x104U, 0x189U, 0x35U, 0x67U},
+        {"Piccolo_4bit",
+         2U,
+         {8U, 52U, 10U, 26U},
+         {12U, 60U, 58U, 52U},
+         {0x104U, 0x189U, 0x35U, 0x67U},
          {UINT64_C(0xcd94), UINT64_C(0x1e1d), UINT64_C(0xfc03), UINT64_C(0xaaa5)}},
-        {"SKINNY64_4bit", 2U, {8U, 52U, 10U, 26U}, {12U, 60U, 58U, 52U}, {0x104U, 0x188U, 0x35U, 0x67U},
+        {"SKINNY64_4bit",
+         2U,
+         {8U, 52U, 10U, 26U},
+         {12U, 60U, 58U, 52U},
+         {0x104U, 0x188U, 0x35U, 0x67U},
          {UINT64_C(0xcd94), UINT64_C(0xe1e2), UINT64_C(0xfc03), UINT64_C(0xaaa5)}},
-        {"Serpent_S0_4bit", 2U, {18U, 16U, 84U, 28U}, {20U, 18U, 120U, 54U}, {0x17fU, 0x107U, 0x1c0U, 0x4eU},
+        {"Serpent_S0_4bit",
+         2U,
+         {18U, 16U, 84U, 28U},
+         {20U, 18U, 120U, 54U},
+         {0x17fU, 0x107U, 0x1c0U, 0x4eU},
          {UINT64_C(0x52cd), UINT64_C(0x19b5), UINT64_C(0x9764), UINT64_C(0xc396)}},
     };
 
@@ -299,7 +319,8 @@ static int test_certified_mc4_sboxes(void) {
         searu_mc_spec spec;
         searu_mc_plan plan;
         for (uint32_t o = 0U; o < SEARU_MC_MAX_OUT; ++o) {
-            for (uint32_t w = 0U; w < 4U; ++w) spec.target_tt[o][w] = UINT64_C(0);
+            for (uint32_t w = 0U; w < 4U; ++w)
+                spec.target_tt[o][w] = UINT64_C(0);
             plan.out_mask[o] = 0U;
         }
         for (uint32_t k = 0U; k < SEARU_MC_MAX_AND; ++k) {
@@ -334,8 +355,8 @@ static int test_certified_mc4_sboxes(void) {
             fprintf(stderr, "FAIL [%s]: SLP eval mismatch\n", k_wits[i].name);
             return 3;
         }
-        printf("  [CERT-MC4] %-15s: AND=4 depth=%u xor_naive=%u -> xor_slp=%u\n",
-               k_wits[i].name, plan.mult_depth, slp.xor_naive, slp.xor_slp);
+        printf("  [CERT-MC4] %-15s: AND=4 depth=%u xor_naive=%u -> xor_slp=%u\n", k_wits[i].name,
+               plan.mult_depth, slp.xor_naive, slp.xor_slp);
     }
     return 0;
 }

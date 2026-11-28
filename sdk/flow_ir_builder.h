@@ -133,12 +133,16 @@ static inline uint32_t flow_ir_emit_sel(flow_ir_prog_t *p, uint16_t width, uint3
     return vid;
 }
 
-static inline bool flow_ir_builder_seal(flow_ir_builder_ws_t *ws) {
+static inline bool flow_ir_builder__seal_mode(flow_ir_builder_ws_t *ws, bool packed) {
     if (!ws) {
         return false;
     }
     flow_ir_dag_stats_t dag;
-    if (!flow_ir_encode_bytes(&ws->ir_prog, ws->wire_buf, sizeof(ws->wire_buf), &ws->wire_len)) {
+    bool ok = packed ? flow_ir_encode_packed_bytes(&ws->ir_prog, ws->wire_buf, sizeof(ws->wire_buf),
+                                                   &ws->wire_len)
+                     : flow_ir_encode_bytes(&ws->ir_prog, ws->wire_buf, sizeof(ws->wire_buf),
+                                            &ws->wire_len);
+    if (!ok) {
         return false;
     }
     if (flow_ir_load_bytes_fiber(&ws->ir_reloaded, ws->wire_buf, ws->wire_len) !=
@@ -153,6 +157,14 @@ static inline bool flow_ir_builder_seal(flow_ir_builder_ws_t *ws) {
     ws->mult_bits = dag.mult_bits;
     ws->mult_depth = dag.mult_depth;
     return true;
+}
+
+static inline bool flow_ir_builder_seal(flow_ir_builder_ws_t *ws) {
+    return flow_ir_builder__seal_mode(ws, false);
+}
+
+static inline bool flow_ir_builder_seal_packed(flow_ir_builder_ws_t *ws) {
+    return flow_ir_builder__seal_mode(ws, true);
 }
 
 #ifdef __cplusplus

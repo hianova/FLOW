@@ -49,6 +49,7 @@ def _run_one_mutant(
     extra_cli_flags: Sequence[str],
     selftest_args: Sequence[str],
     prefix: str,
+    timeout: int = 15,
 ) -> tuple[FlowMutant, int, int, int, str]:
     count = ring0_src.count(mutant.target)
     if count != 1:
@@ -134,14 +135,18 @@ def _run_one_mutant(
         if c2.returncode != 0:
             return (mutant, count, c2.returncode, -1, f"cli link failed:\n{c2.stderr.strip()}")
 
-        run = subprocess.run(
-            [str(exe_path), *selftest_args],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        detail = (run.stdout or run.stderr).strip()
-        return (mutant, count, 0, run.returncode, detail)
+        try:
+            run = subprocess.run(
+                [str(exe_path), *selftest_args],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+            detail = (run.stdout or run.stderr).strip()
+            return (mutant, count, 0, run.returncode, detail)
+        except subprocess.TimeoutExpired:
+            return (mutant, count, 0, -9, f"timeout>{timeout}s (killed)")
 
 
 def run_sabotage_suite(
@@ -154,6 +159,7 @@ def run_sabotage_suite(
     extra_cli_flags: Sequence[str] = (),
     selftest_args: Sequence[str] = ("selftest",),
     prefix: str = "flow_mut_",
+    timeout: int = 15,
 ) -> int:
     flow_dir = Path(os.environ.get("FLOW_DIR", str(repo_root.parent / "FLOW"))).resolve()
     flow_core = flow_dir / "core"
@@ -261,6 +267,7 @@ def run_sabotage_suite(
                 extra_cli_flags,
                 selftest_args,
                 prefix,
+                timeout,
             )
             for m in mutants
         ]
