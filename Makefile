@@ -39,7 +39,7 @@ C_SOURCES := $(CORE_DIR)/flow_opt_params.h $(CORE_DIR)/flow.h $(CORE_DIR)/flow_c
              $(CORE_DIR)/searu.h $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_wire_pack.h \
              $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_builder.h $(SDK_DIR)/flow_ir_io.h \
              $(SDK_DIR)/flow_sha256.h $(SDK_DIR)/flow_sha256_io.h $(SDK_DIR)/flow_cert_linalg.h \
-             $(SDK_DIR)/flow_snf_ring0.h $(SDK_DIR)/searu_mc_gf2.h $(SDK_DIR)/flow_ir_synth.h $(SDK_DIR)/flow_schema.h \
+             $(SDK_DIR)/flow_snf_ring0.h $(SDK_DIR)/flow_gram_walsh_ring0.h $(SDK_DIR)/searu_mc_gf2.h $(SDK_DIR)/flow_ir_synth.h $(SDK_DIR)/flow_schema.h \
              $(SDK_DIR)/flow_schema_emit.h $(SDK_DIR)/flow_ir_asm.h $(SDK_DIR)/flow_ir_emit.h \
              $(SDK_DIR)/flow_cli.c tests/ir_schema_gate.c tests/zero_lean_gate_gen.c \
              tests/test_searu_mc_sbox.c
@@ -299,7 +299,16 @@ $(BUILD_DIR)/flow_snf_ring0.o: $(SDK_DIR)/flow_snf_ring0.h | $(BUILD_DIR)
 	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
 		(echo "ERROR: FPU/SIMD instruction emitted in flow_snf_ring0.o!" && objdump -d $@ && exit 1)
 
-ring0: $(BUILD_DIR)/flow_ring0.o $(BUILD_DIR)/searu_ring0.o $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/flow_cholesky_sdd_ring0.o $(BUILD_DIR)/flow_ir_wire_ring0.o $(BUILD_DIR)/flow_wire_pack_ring0.o $(BUILD_DIR)/flow_ir_ring0.o $(BUILD_DIR)/flow_ir_builder_ring0.o $(BUILD_DIR)/flow_sha256_ring0.o $(BUILD_DIR)/flow_schema_ring0.o $(BUILD_DIR)/flow_ir_asm_ring0.o $(BUILD_DIR)/flow_snf_ring0.o $(BUILD_DIR)/libflow_sdk.a
+$(BUILD_DIR)/flow_gram_walsh_ring0.o: $(SDK_DIR)/flow_gram_walsh_ring0.h | $(BUILD_DIR)
+	printf '#include "flow_gram_walsh_ring0.h"\nint flow_gw_probe(uint32_t n, const int64_t *q, const int64_t *u, const int64_t *v, flow_gram_res_t *out, uint64_t tt, int32_t w[64], int32_t *ma, uint64_t *p, uint64_t *u2);\nint flow_gw_probe(uint32_t n, const int64_t *q, const int64_t *u, const int64_t *v, flow_gram_res_t *out, uint64_t tt, int32_t w[64], int32_t *ma, uint64_t *p, uint64_t *u2) { int r1 = flow_gram_congruence_i128(n, q, u, v, out); int r2 = flow_fwht_u64_tt(n, tt, w, ma, p, u2); return r1 + r2; }\n' | \
+		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(SDK_DIR) -x c -c - -o $@
+	@test -z "$$(nm -u $@)" || (echo "ERROR: Undefined symbols in freestanding flow_gram_walsh_ring0.o:" && nm -u $@ && exit 1)
+	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
+		(echo "ERROR: Division or indirect jump/call emitted in flow_gram_walsh_ring0.o!" && objdump -d $@ && exit 1)
+	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
+		(echo "ERROR: FPU/SIMD instruction emitted in flow_gram_walsh_ring0.o!" && objdump -d $@ && exit 1)
+
+ring0: $(BUILD_DIR)/flow_ring0.o $(BUILD_DIR)/searu_ring0.o $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/flow_cholesky_sdd_ring0.o $(BUILD_DIR)/flow_ir_wire_ring0.o $(BUILD_DIR)/flow_wire_pack_ring0.o $(BUILD_DIR)/flow_ir_ring0.o $(BUILD_DIR)/flow_ir_builder_ring0.o $(BUILD_DIR)/flow_sha256_ring0.o $(BUILD_DIR)/flow_schema_ring0.o $(BUILD_DIR)/flow_ir_asm_ring0.o $(BUILD_DIR)/flow_snf_ring0.o $(BUILD_DIR)/flow_gram_walsh_ring0.o $(BUILD_DIR)/libflow_sdk.a
 	@rm -rf $(BUILD_DIR)/no_opt_probe && mkdir -p $(BUILD_DIR)/no_opt_probe && cp $(CORE_DIR)/flow.h $(BUILD_DIR)/no_opt_probe/
 	@if (cd $(BUILD_DIR)/no_opt_probe && printf '#include "flow.h"\n' | $(CC) -std=c17 -I. -x c -fsyntax-only - 2>/dev/null); then rm -rf $(BUILD_DIR)/no_opt_probe; echo "ERROR: flow.h silently compiled without flow_opt_params.h!" >&2; exit 1; fi
 	@rm -rf $(BUILD_DIR)/no_opt_probe
@@ -319,7 +328,7 @@ test-zero-lean: all ring0
 	@echo "=== [Gate 0] Strict Layer Isolation (core vs sdk) & Anti-Domain-Laundering Gate ==="
 	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H|searu_mc|SEARU_MC' $(CORE_DIR)/*.h || \
 		(echo "ERROR: stdio, #ifdef SEARU_H, or MC synthesizer leaked into core/*.h!" >&2 && exit 1)
-	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H' $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_wire_pack.h $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_builder.h $(SDK_DIR)/flow_sha256.h $(SDK_DIR)/flow_snf_ring0.h $(SDK_DIR)/flow_schema.h $(SDK_DIR)/flow_schema_emit.h $(SDK_DIR)/flow_ir_asm.h $(SDK_DIR)/flow_ir_emit.h || \
+	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H' $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_wire_pack.h $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_builder.h $(SDK_DIR)/flow_sha256.h $(SDK_DIR)/flow_snf_ring0.h $(SDK_DIR)/flow_gram_walsh_ring0.h $(SDK_DIR)/flow_schema.h $(SDK_DIR)/flow_schema_emit.h $(SDK_DIR)/flow_ir_asm.h $(SDK_DIR)/flow_ir_emit.h || \
 		(echo "ERROR: host stdio.h or SEARU_H guard leaked into freestanding SDK header" >&2 && exit 1)
 	@! grep -En '#ifdef[[:space:]]+SEARU_H' $(SDK_DIR)/flow_ir_synth.h || \
 		(echo "ERROR: Order-dependent #ifdef SEARU_H guard leaked into sdk/flow_ir_synth.h!" >&2 && exit 1)
@@ -394,7 +403,7 @@ test-zero-lean: all ring0
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_core_probe.o
 	@printf '#include "flow_ir_wire.h"\n#include "flow_wire_pack.h"\nint wire_cpp20_probe(void) { return (int)FLOW_IR_WIRE_BYTES(23U, 5U, 4U, 18U, 0U) + (int)flow_arena_pack_max_bytes(4U); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(SDK_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_wire_probe.o
-	@printf '#include "flow_ir_synth.h"\n#include "flow_ir_builder.h"\n#include "flow_ir_io.h"\n#include "flow_sha256_io.h"\n#include "flow_cert_linalg.h"\n#include "flow_snf_ring0.h"\n#include "flow_schema.h"\n#include "flow_schema_emit.h"\n#include "flow_ir_asm.h"\n#include "flow_ir_emit.h"\n#include "synth_arena_abi.h"\n#include "synth_bundle_abi.h"\nint sdk_cpp20_probe(void) { return (int)sizeof(synth_pkt_t) + (int)sizeof(synth_arena_t) + (int)sizeof(synth_bundle_abi_t) + (int)sizeof(flow_ir_prog_t) + (int)sizeof(flow_ir_builder_ws_t) + (int)sizeof(flow_ir_synth_ws_t) + (int)sizeof(flow_sha256_ctx_t) + (int)sizeof(searu_mc_plan) + (int)sizeof(searu_mc_slp_plan) + (int)sizeof(searu_mc_slp_ws) + (int)sizeof(flow_arena_spec_t) + (int)sizeof(flow_bundle_spec_t) + (int)sizeof(flow_ir_asm_ctx_t) + (int)sizeof(flow_wire_rec4_t); }\n' | \
+	@printf '#include "flow_ir_synth.h"\n#include "flow_ir_builder.h"\n#include "flow_ir_io.h"\n#include "flow_sha256_io.h"\n#include "flow_cert_linalg.h"\n#include "flow_snf_ring0.h"\n#include "flow_gram_walsh_ring0.h"\n#include "flow_schema.h"\n#include "flow_schema_emit.h"\n#include "flow_ir_asm.h"\n#include "flow_ir_emit.h"\n#include "synth_arena_abi.h"\n#include "synth_bundle_abi.h"\nint sdk_cpp20_probe(void) { return (int)sizeof(synth_pkt_t) + (int)sizeof(synth_arena_t) + (int)sizeof(synth_bundle_abi_t) + (int)sizeof(flow_ir_prog_t) + (int)sizeof(flow_ir_builder_ws_t) + (int)sizeof(flow_ir_synth_ws_t) + (int)sizeof(flow_sha256_ctx_t) + (int)sizeof(searu_mc_plan) + (int)sizeof(searu_mc_slp_plan) + (int)sizeof(searu_mc_slp_ws) + (int)sizeof(flow_arena_spec_t) + (int)sizeof(flow_bundle_spec_t) + (int)sizeof(flow_ir_asm_ctx_t) + (int)sizeof(flow_wire_rec4_t) + (int)sizeof(flow_gram_res_t); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -iquote $(SDK_DIR) -I$(BUILD_DIR)/ir_gate -c - -o $(BUILD_DIR)/ir_gate/cpp_sdk_probe.o
 	@printf '#include "searu_mc_gf2.h"\nint mc_export_cpp20_probe(searu_mc_slp_plan *slp, const searu_mc_spec *spec, const searu_mc_plan *plan, searu_mc_slp_ws *ws);\nint mc_export_cpp20_probe(searu_mc_slp_plan *slp, const searu_mc_spec *spec, const searu_mc_plan *plan, searu_mc_slp_ws *ws) { return (int)searu_mc_optimize_xor_slp(slp, spec, plan, 1U, ws); }\n' | \
 		$(CXX) -x c++ -std=c++20 -DSEARU_EXPORT_MC_GF2=1 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -iquote $(SDK_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_mc_export_probe.o
@@ -480,6 +489,7 @@ install: $(ALL_DEPS)
 	install -m 644 $(SDK_DIR)/flow_sha256_io.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_sha256_io.h
 	install -m 644 $(SDK_DIR)/flow_cert_linalg.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_cert_linalg.h
 	install -m 644 $(SDK_DIR)/flow_snf_ring0.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_snf_ring0.h
+	install -m 644 $(SDK_DIR)/flow_gram_walsh_ring0.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_gram_walsh_ring0.h
 	install -m 644 $(SDK_DIR)/searu_mc_gf2.h $(DESTDIR)$(PREFIX)/include/flow/sdk/searu_mc_gf2.h
 	install -m 644 $(SDK_DIR)/flow_ir_synth.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_ir_synth.h
 	install -m 644 $(SDK_DIR)/flow_schema.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_schema.h
