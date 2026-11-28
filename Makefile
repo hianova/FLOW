@@ -46,7 +46,7 @@ C_SOURCES := $(CORE_DIR)/flow_opt_params.h $(CORE_DIR)/flow.h $(CORE_DIR)/flow_c
 
 CORE_LEAN_NAMES := Core BitAlgebra Bundle Interval FiniteSum CholeskySDD Math
 SDK_LEAN_NAMES := Emit Schema Morphism Canonical Sdk
-THEORY_LEAN_NAMES := GaugeBundle ProjectiveBundle YangMillsBundle ConstructiveQFT LatticeBootstrap ColorGaugeBundle FermionBundle GravityBundle NullConeBundle UnifiedBundle MolecularBundle Paper
+THEORY_LEAN_NAMES := GaugeBundle ProjectiveBundle YangMillsBundle ConstructiveQFT LatticeBootstrap ColorGaugeBundle FermionBundle GravityBundle NullConeBundle UnifiedBundle MolecularBundle SboxCertBundle Paper
 
 CORE_LEAN_SRCS := $(patsubst %,$(CORE_LEAN_DIR)/Flow/%.lean,$(CORE_LEAN_NAMES))
 SDK_LEAN_SRCS := $(patsubst %,$(SDK_LEAN_DIR)/Flow/%.lean,$(SDK_LEAN_NAMES))
@@ -135,6 +135,9 @@ $(OLEAN_DIR)/Flow/UnifiedBundle.olean: $(THEORY_LEAN_DIR)/Flow/UnifiedBundle.lea
 	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
 
 $(OLEAN_DIR)/Flow/MolecularBundle.olean: $(THEORY_LEAN_DIR)/Flow/MolecularBundle.lean $(OLEAN_DIR)/Flow/Bundle.olean $(OLEAN_DIR)/Flow/Interval.olean $(OLEAN_DIR)/Flow/ConstructiveQFT.olean $(OLEAN_DIR)/Flow/UnifiedBundle.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
+
+$(OLEAN_DIR)/Flow/SboxCertBundle.olean: $(THEORY_LEAN_DIR)/Flow/SboxCertBundle.lean | $(OLEAN_DIR)/Flow
 	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
 
 $(OLEAN_DIR)/Flow/Math.olean: $(CORE_LEAN_DIR)/Flow/Math.lean $(OLEAN_DIR)/Flow/Core.olean $(OLEAN_DIR)/Flow/BitAlgebra.olean $(OLEAN_DIR)/Flow/Bundle.olean $(OLEAN_DIR)/Flow/Interval.olean $(OLEAN_DIR)/Flow/FiniteSum.olean $(OLEAN_DIR)/Flow/CholeskySDD.olean | $(OLEAN_DIR)/Flow
@@ -400,9 +403,9 @@ test-zero-lean: all ring0
 
 test-lean: $(OLEAN_DIR)/Flow.olean theory test-zero-lean
 	@echo "=== [Opt-In Lean 4 Track] Layer Isolation, Atlas, Duality, leanchecker, Hash Parity ==="
-	@! grep -En 'IO\.|(:|→|->)[[:space:]]*IO\b|System\.FilePath|import Flow\.(Emit|Schema|Morphism|Canonical|Sdk|Paper|GaugeBundle|ProjectiveBundle|YangMillsBundle|ConstructiveQFT|LatticeBootstrap|ColorGaugeBundle|FermionBundle|GravityBundle|NullConeBundle|UnifiedBundle|MolecularBundle)' $(CORE_LEAN_SRCS) || \
+	@! grep -En 'IO\.|(:|→|->)[[:space:]]*IO\b|System\.FilePath|import Flow\.(Emit|Schema|Morphism|Canonical|Sdk|Paper|GaugeBundle|ProjectiveBundle|YangMillsBundle|ConstructiveQFT|LatticeBootstrap|ColorGaugeBundle|FermionBundle|GravityBundle|NullConeBundle|UnifiedBundle|MolecularBundle|SboxCertBundle)' $(CORE_LEAN_SRCS) || \
 		(echo "ERROR: IO, SDK, or Theory bundle import leaked into core/lean/!" >&2 && exit 1)
-	@! grep -En 'import Flow\.(Paper|GaugeBundle|ProjectiveBundle|YangMillsBundle|ConstructiveQFT|LatticeBootstrap|ColorGaugeBundle|FermionBundle|GravityBundle|NullConeBundle|UnifiedBundle|MolecularBundle)' $(SDK_LEAN_SRCS) $(SDK_LEAN_DIR)/Flow.lean || \
+	@! grep -En 'import Flow\.(Paper|GaugeBundle|ProjectiveBundle|YangMillsBundle|ConstructiveQFT|LatticeBootstrap|ColorGaugeBundle|FermionBundle|GravityBundle|NullConeBundle|UnifiedBundle|MolecularBundle|SboxCertBundle)' $(SDK_LEAN_SRCS) $(SDK_LEAN_DIR)/Flow.lean || \
 		(echo "ERROR: Theory paper bundle import leaked into sdk/lean/!" >&2 && exit 1)
 	@! grep -Eiq '\b(Silicon|Quantum|Spatial|Market|TAIFEX|Sky130|Euv7|Sic800v|Flexbox|BeerLambert|Bloom|Hohfeld|Hume|Bilattice|Penumbra|straddle|posLots|netPnl|roundtripFriction|bidQ16|askQ16|maxQuote|kurtosis|contrast_ducking|GuardBatch|admitGuard)\b' $(CORE_LEAN_SRCS) $(SDK_LEAN_SRCS) || \
 		(echo "ERROR: Domain-specific or domain-laundered identifier leaked into FLOW Lean core/sdk!" >&2 && exit 1)
