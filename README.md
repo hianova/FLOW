@@ -18,7 +18,9 @@ tests/*.fspec, *.fasm  ──► sdk/flow_cli.c (Pure-C17 freestanding toolchain
                               │      ├─ Z3 QF_BV formal miter proof (equiv -> unsat)
                               │      └─ Opt-in Lean 4 BitVec witness (.lean)
                               └──► sdk/flow_ir_synth.h + searu_mc_gf2.h
-                                     └─ 0-ULP bounded-AND / bounded-depth AIG synth
+                                     ├─ Depth-bounded SA/Tabu + Boyar-Peralta HW seeding
+                                     ├─ Dual-basis + gate-drop MC compression
+                                     └─ Paar causal XOR-SLP optimizer (`searu_mc_optimize_xor_slp`)
 
 core/   Freestanding 64B GPR arithmetic + SEARU optimizers (no libc/malloc/SIMD)
 theory/ Optional Lean 4 formalization & HoTT / constructive QFT bundles (opt-in)
