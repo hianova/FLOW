@@ -377,9 +377,19 @@ static inline void flow_schema__emit_layout_c17(flow_schema_writer_t *w,
                       "  if (!in) { return; }\n");
     for (uint32_t i = 0U; i < l->field_count; i++) {
         const flow_bit_slice_field_t *f = &l->fields[i];
-        bool has_idx = (f->count > 1U);
-        for (uint32_t k = 0U; k < f->count; k++) {
-            flow_schema__emit_word_pack_lines(w, f, k, has_idx);
+        if (f->ty == FLOW_SCALAR_U8 && f->count >= 8U) {
+            flow_schema__puts(w, "  for (size_t k = 0U; k < ");
+            flow_schema__put_u64_dec(w, f->count);
+            flow_schema__puts(w, "U; ++k) {\n    size_t bit = ");
+            flow_schema__put_u64_dec(w, f->bit_offset);
+            flow_schema__puts(w, "U + (k * 8U);\n    out_cell[bit >> 6U] |= ((uint64_t)in->");
+            flow_schema__puts(w, f->name);
+            flow_schema__puts(w, "[k]) << (bit & 63U);\n  }\n");
+        } else {
+            bool has_idx = (f->count > 1U);
+            for (uint32_t k = 0U; k < f->count; k++) {
+                flow_schema__emit_word_pack_lines(w, f, k, has_idx);
+            }
         }
     }
     flow_schema__puts(w, "}\n\n");
@@ -393,9 +403,20 @@ static inline void flow_schema__emit_layout_c17(flow_schema_writer_t *w,
     flow_schema__puts(w, " *out) {\n  if (!out) { return; }\n");
     for (uint32_t i = 0U; i < l->field_count; i++) {
         const flow_bit_slice_field_t *f = &l->fields[i];
-        bool has_idx = (f->count > 1U);
-        for (uint32_t k = 0U; k < f->count; k++) {
-            flow_schema__emit_word_unpack_lines(w, f, k, has_idx);
+        if (f->ty == FLOW_SCALAR_U8 && f->count >= 8U) {
+            flow_schema__puts(w, "  for (size_t k = 0U; k < ");
+            flow_schema__put_u64_dec(w, f->count);
+            flow_schema__puts(w, "U; ++k) {\n    size_t bit = ");
+            flow_schema__put_u64_dec(w, f->bit_offset);
+            flow_schema__puts(w, "U + (k * 8U);\n    out->");
+            flow_schema__puts(w, f->name);
+            flow_schema__puts(w,
+                              "[k] = (uint8_t)((cell[bit >> 6U] >> (bit & 63U)) & 255ULL);\n  }\n");
+        } else {
+            bool has_idx = (f->count > 1U);
+            for (uint32_t k = 0U; k < f->count; k++) {
+                flow_schema__emit_word_unpack_lines(w, f, k, has_idx);
+            }
         }
     }
     flow_schema__puts(w, "}\n\n");
@@ -440,34 +461,10 @@ static inline flow_schema_err_t flow_schema_emit_arena_c17(const flow_arena_spec
     flow_schema__puts(&w, arena->header_guard);
     flow_schema__puts(&w, "\n#define ");
     flow_schema__puts(&w, arena->header_guard);
-    flow_schema__puts(&w, "\n\n#include \"flow.h\"\n#include <limits.h>\n#include <stdbool.h>\n"
-                          "#include <stddef.h>\n#include <stdint.h>\n\n");
-    flow_schema__puts(
-        &w,
-        "#ifndef FLOW_SCHEMA_ALIGN64\n"
-        "#if defined(_MSC_VER)\n#define FLOW_SCHEMA_ALIGN64 __declspec(align(64))\n"
-        "#else\n#define FLOW_SCHEMA_ALIGN64 __attribute__((aligned(64)))\n#endif\n"
-        "#if defined(__cplusplus)\n"
-        "#define FLOW_SCHEMA_STATIC_ASSERT(cond, msg) static_assert((cond), msg)\n"
-        "#define FLOW_SCHEMA_STATIC_ASSERT64(T) static_assert(sizeof(T) == 64U, #T \" must be 64B\"); static_assert(alignof(T) == 64U, #T \" must be 64B aligned\")\n"
-        "#else\n"
-        "#define FLOW_SCHEMA_STATIC_ASSERT(cond, msg) _Static_assert((cond), msg)\n"
-        "#define FLOW_SCHEMA_STATIC_ASSERT64(T) _Static_assert(sizeof(T) == 64U, #T \" must be 64B\"); _Static_assert(_Alignof(T) == 64U, #T \" must be 64B aligned\")\n"
-        "#endif\n"
-        "static inline char flow_schema__u8_to_cchar(uint8_t u) {\n"
-        "#if CHAR_MIN < 0\n"
-        "  return (u <= (uint8_t)CHAR_MAX) ? (char)u : (char)(-(int32_t)((uint8_t)(~u)) - INT32_C(1));\n"
-        "#else\n"
-        "  return (char)u;\n"
-        "#endif\n}\n"
-        "static inline int16_t flow_schema__u16_to_i16(uint16_t u) {\n"
-        "  return (u <= (uint16_t)INT16_MAX) ? (int16_t)u : (int16_t)(-(int32_t)((uint16_t)(~u)) - INT32_C(1));\n}\n"
-        "static inline int32_t flow_schema__u32_to_i32(uint32_t u) {\n"
-        "  return (u <= (uint32_t)INT32_MAX) ? (int32_t)u : -(int32_t)(~u) - INT32_C(1);\n}\n"
-        "static inline int64_t flow_schema__u64_to_i64(uint64_t u) {\n"
-        "  return (u <= (uint64_t)INT64_MAX) ? (int64_t)u : -(int64_t)(~u) - INT64_C(1);\n}\n"
-        "#endif /* FLOW_SCHEMA_ALIGN64 */\n\n"
-        "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
+    flow_schema__puts(&w, "\n\n#include \"flow.h\"\n#include \"flow_schema_rt.h\"\n"
+                          "#include <limits.h>\n#include <stdbool.h>\n"
+                          "#include <stddef.h>\n#include <stdint.h>\n\n"
+                          "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
 
     flow_schema__puts(&w, "#define ");
     flow_schema__puts_upper(&w, arena->c_prefix);
