@@ -1,3 +1,4 @@
+#include "flow_gram_walsh_ring0.h"
 #include "flow_ir.h"
 #include "flow_ir_asm.h"
 #include "flow_ir_emit.h"
@@ -580,6 +581,59 @@ int main(void) {
                                       betti, tdim, tord) != 0 ||
             csq != 0U) {
             return 38;
+        }
+    }
+
+    /* Check 31: Pure-GPR Gram congruence (U^T Q U) & FWHT (bent 0x0356, parity 0x6996, n=1..6) */
+    {
+        static const int64_t q3[9] = {2, -2, 0, -2, 4, 2, 0, 2, 6};
+        static const int64_t u3[9] = {1, 2, -1, 0, 1, 3, -2, 1, 1};
+        static const int64_t v3[3] = {3, -2, 5};
+        flow_gram_res_t gr;
+        if (flow_gram_congruence_i128(3U, q3, u3, v3, &gr) != 0 || gr.n != 3U || gr.q_sym != 1U ||
+            gr.q_even != 1U || gr.g_sym != 1U || gr.g_even != 1U || gr.congruence_ok != 1U ||
+            gr.lhs != gr.rhs || gr.lhs == 0) {
+            return 39;
+        }
+        static const int64_t q_odd_asym[4] = {1, 2, 0, 2};
+        static const int64_t u_id2[4] = {1, 0, 0, 1};
+        static const int64_t v2[2] = {1, 2};
+        if (flow_gram_congruence_i128(2U, q_odd_asym, u_id2, v2, &gr) != 0 || gr.q_sym != 0U ||
+            gr.q_even != 0U || gr.g_sym != 0U || gr.g_even != 0U || gr.congruence_ok != 1U ||
+            gr.lhs != gr.rhs) {
+            return 40;
+        }
+        if (flow_gram_congruence_i128(0U, q3, u3, v3, &gr) == 0 ||
+            flow_gram_congruence_i128(FLOW_GRAM_MAX_N + 1U, q3, u3, v3, &gr) == 0 ||
+            flow_gram_congruence_i128(3U, NULL, u3, v3, &gr) == 0) {
+            return 41;
+        }
+
+        int32_t bw[16], pw[16], w6[64];
+        int32_t bmax = 0, pmax = 0, max6 = 0;
+        uint64_t bpars = 0ULL, bu2 = 0ULL, ppars = 0ULL, pu2 = 0ULL, pars6 = 0ULL, u2_6 = 0ULL;
+        if (flow_fwht_u64_tt(4U, UINT64_C(0x0356), bw, &bmax, &bpars, &bu2) != 0 || bmax != 4 ||
+            bpars != UINT64_C(256) || bu2 != UINT64_C(4096)) {
+            return 42;
+        }
+        for (uint32_t i = 0U; i < 16U; ++i) {
+            int32_t av = (bw[i] < 0) ? -bw[i] : bw[i];
+            if (av != 4) {
+                return 43;
+            }
+        }
+        if (flow_fwht_u64_tt(4U, UINT64_C(0x6996), pw, &pmax, &ppars, &pu2) != 0 || pmax != 16 ||
+            ppars != UINT64_C(256) || pu2 != UINT64_C(65536) || pw[15] != 16) {
+            return 44;
+        }
+        if (flow_fwht_u64_tt(6U, UINT64_C(0x8777788878887888), w6, &max6, &pars6, &u2_6) != 0 ||
+            max6 != 8 || pars6 != UINT64_C(4096) || u2_6 != UINT64_C(262144)) {
+            return 45;
+        }
+        if (flow_fwht_u64_tt(0U, UINT64_C(0), w6, &max6, &pars6, &u2_6) == 0 ||
+            flow_fwht_u64_tt(7U, UINT64_C(0), w6, &max6, &pars6, &u2_6) == 0 ||
+            flow_fwht_u64_tt(4U, UINT64_C(0), NULL, &max6, &pars6, &u2_6) == 0) {
+            return 46;
         }
     }
     return 0;
