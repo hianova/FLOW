@@ -3,7 +3,9 @@
 #include "flow_ir_asm.h"
 #include "flow_ir_emit.h"
 #include "flow_ir_io.h"
+#include "flow_lat4_holonomy_ring0.h"
 #include "flow_schema.h"
+#include "flow_schema_emit.h"
 #include "flow_snf_ring0.h"
 #include "flow_wire_pack.h"
 #include "synth_arena_abi.h"
@@ -634,6 +636,161 @@ int main(void) {
             flow_fwht_u64_tt(7U, UINT64_C(0), w6, &max6, &pars6, &u2_6) == 0 ||
             flow_fwht_u64_tt(4U, UINT64_C(0), NULL, &max6, &pars6, &u2_6) == 0) {
             return 46;
+        }
+    }
+
+    /* Check 32: Freestanding Lat4 & Z4/V4 holonomy/coboundary + schema_rt & compact u8[N] emit */
+    {
+        for (uint32_t x = 0U; x < 4U; ++x) {
+            uint8_t bx = (uint8_t)x;
+            if (flow_lat4_flip(flow_lat4_flip(bx)) != bx ||
+                flow_lat4_dual(flow_lat4_dual(bx)) != bx ||
+                flow_lat4_flip(flow_lat4_dual(bx)) != flow_lat4_dual(flow_lat4_flip(bx)) ||
+                flow_lat4_flip((uint8_t)(x | 0xFCU)) != flow_lat4_flip(bx) ||
+                flow_lat4_dual((uint8_t)(x | 0xFCU)) != flow_lat4_dual(bx)) {
+                return 47;
+            }
+            for (uint32_t y = 0U; y < 4U; ++y) {
+                uint8_t by = (uint8_t)y;
+                if (flow_lat4_flip(flow_lat4_meet_t(bx, by)) !=
+                        flow_lat4_join_t(flow_lat4_flip(bx), flow_lat4_flip(by)) ||
+                    flow_lat4_flip(flow_lat4_join_t(bx, by)) !=
+                        flow_lat4_meet_t(flow_lat4_flip(bx), flow_lat4_flip(by)) ||
+                    flow_lat4_dual(flow_lat4_meet_k(bx, by)) !=
+                        flow_lat4_join_k(flow_lat4_dual(bx), flow_lat4_dual(by)) ||
+                    flow_lat4_dual(flow_lat4_join_k(bx, by)) !=
+                        flow_lat4_meet_k(flow_lat4_dual(bx), flow_lat4_dual(by)) ||
+                    flow_lat4_le_t(bx, by) != (flow_lat4_meet_t(bx, by) == bx) ||
+                    flow_lat4_le_k(bx, by) != (flow_lat4_meet_k(bx, by) == bx)) {
+                    return 48;
+                }
+                for (uint32_t x2 = 0U; x2 < 4U; ++x2) {
+                    uint8_t bx2 = (uint8_t)x2;
+                    for (uint32_t y2 = 0U; y2 < 4U; ++y2) {
+                        uint8_t by2 = (uint8_t)y2;
+                        if (flow_lat4_le_k(bx, bx2) && flow_lat4_le_k(by, by2)) {
+                            if (!flow_lat4_le_k(flow_lat4_meet_t(bx, by),
+                                                flow_lat4_meet_t(bx2, by2)) ||
+                                !flow_lat4_le_k(flow_lat4_join_t(bx, by),
+                                                flow_lat4_join_t(bx2, by2))) {
+                                return 49;
+                            }
+                        }
+                        if (flow_lat4_le_t(bx, bx2) && flow_lat4_le_t(by, by2)) {
+                            if (!flow_lat4_le_t(flow_lat4_meet_k(bx, by),
+                                                flow_lat4_meet_k(bx2, by2)) ||
+                                !flow_lat4_le_t(flow_lat4_join_k(bx, by),
+                                                flow_lat4_join_k(bx2, by2))) {
+                                return 50;
+                            }
+                        }
+                    }
+                    if (flow_lat4_meet_t(bx, flow_lat4_join_k(by, bx2)) !=
+                        flow_lat4_join_k(flow_lat4_meet_t(bx, by), flow_lat4_meet_t(bx, bx2))) {
+                        return 51;
+                    }
+                }
+            }
+        }
+        for (uint32_t g01 = 0U; g01 < 4U; ++g01) {
+            for (uint32_t g12 = 0U; g12 < 4U; ++g12) {
+                for (uint32_t g20 = 0U; g20 < 4U; ++g20) {
+                    bool z4_exists = false;
+                    bool v4_exists = false;
+                    for (uint32_t f0 = 0U; f0 < 4U; ++f0) {
+                        for (uint32_t f1 = 0U; f1 < 4U; ++f1) {
+                            for (uint32_t f2 = 0U; f2 < 4U; ++f2) {
+                                if (((f1 - f0) & 3U) == g01 && ((f2 - f1) & 3U) == g12 &&
+                                    ((f0 - f2) & 3U) == g20) {
+                                    z4_exists = true;
+                                }
+                                if ((f0 ^ f1) == g01 && (f1 ^ f2) == g12 && (f2 ^ f0) == g20) {
+                                    v4_exists = true;
+                                }
+                            }
+                        }
+                    }
+                    if (flow_z4_is_coboundary3((uint8_t)g01, (uint8_t)g12, (uint8_t)g20) !=
+                            z4_exists ||
+                        flow_v4_is_coboundary3((uint8_t)g01, (uint8_t)g12, (uint8_t)g20) !=
+                            v4_exists) {
+                        return 52;
+                    }
+                    uint8_t g02 = (uint8_t)((4U - g20) & 3U);
+                    if (flow_z4_path_defect3((uint8_t)g01, (uint8_t)g12, g02) !=
+                        flow_z4_cycle3((uint8_t)g01, (uint8_t)g12, (uint8_t)g20)) {
+                        return 53;
+                    }
+                }
+            }
+        }
+        if (flow_z4_path_defect3(1U, 1U, 2U) != 0U || flow_z4_path_defect3(1U, 1U, 0U) != 2U) {
+            return 54;
+        }
+
+        static const char *arr_fspec = "arena 2 arr_arena ARR_ARENA_H arr_cell64_t arr_map_t "
+                                       "arr_union_t\nlayout raw arr_raw_t\n  field payload 0 u8 "
+                                       "64\nregion r0 0 2 raw ARR_SLOT_R0 -\n";
+        flow_arena_spec_t arr_spec;
+        flow_schema_fiber_t af =
+            flow_schema_parse_arena(arr_fspec, flow_schema__cstrlen(arr_fspec), &arr_spec);
+        static char arr_hdr[8192];
+        size_t arr_len = 0U;
+        if (af.code != FLOW_SCHEMA_OK ||
+            flow_schema_emit_arena_c17(&arr_spec, arr_hdr, sizeof(arr_hdr), &arr_len) !=
+                FLOW_SCHEMA_OK ||
+            arr_len == 0U) {
+            return 55;
+        }
+        bool has_rt_inc = false;
+        bool has_loop = false;
+        bool has_inline_align = false;
+        const char *needle_rt = "#include \"flow_schema_rt.h\"";
+        const char *needle_loop = "for (size_t k = 0U;";
+        const char *needle_align = "#ifndef FLOW_SCHEMA_ALIGN64";
+        size_t len_rt = flow_schema__cstrlen(needle_rt);
+        size_t len_loop = flow_schema__cstrlen(needle_loop);
+        size_t len_align = flow_schema__cstrlen(needle_align);
+        for (size_t i = 0U; i < arr_len; ++i) {
+            if (i + len_rt <= arr_len) {
+                bool eq = true;
+                for (size_t j = 0U; j < len_rt; ++j) {
+                    if (arr_hdr[i + j] != needle_rt[j]) {
+                        eq = false;
+                        break;
+                    }
+                }
+                if (eq) {
+                    has_rt_inc = true;
+                }
+            }
+            if (i + len_loop <= arr_len) {
+                bool eq = true;
+                for (size_t j = 0U; j < len_loop; ++j) {
+                    if (arr_hdr[i + j] != needle_loop[j]) {
+                        eq = false;
+                        break;
+                    }
+                }
+                if (eq) {
+                    has_loop = true;
+                }
+            }
+            if (i + len_align <= arr_len) {
+                bool eq = true;
+                for (size_t j = 0U; j < len_align; ++j) {
+                    if (arr_hdr[i + j] != needle_align[j]) {
+                        eq = false;
+                        break;
+                    }
+                }
+                if (eq) {
+                    has_inline_align = true;
+                }
+            }
+        }
+        if (!has_rt_inc || !has_loop || has_inline_align) {
+            return 56;
         }
     }
     return 0;
