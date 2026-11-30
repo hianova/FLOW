@@ -1,0 +1,10 @@
+# FLOW freestanding Behavioral Contract fixture
+contract synth_transfer proved_static 1 1
+  var balance 0 1000000
+  var amount 1 1000000
+  var balance_next 0 1000000
+  pre amount > 0
+  pre amount <= balance
+  post balance_next == balance - amount
+  inv balance_next >= 0
+  frame balance

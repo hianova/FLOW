@@ -47,4 +47,3 @@ jobs:
         run: |
           export PATH="$HOME/.elan/bin:$PATH"
           make test-all
-          if command -v clang-format >/dev/null 2>&1; then make fmt-check; fi

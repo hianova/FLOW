@@ -9,12 +9,14 @@
 extern "C" {
 #endif
 
-#define FLOW_SCHEMA_MAX_NAME        24U
-#define FLOW_SCHEMA_MAX_IDENT       48U
-#define FLOW_SCHEMA_MAX_FIELDS      24U
-#define FLOW_SCHEMA_MAX_LAYOUTS     32U
-#define FLOW_SCHEMA_MAX_REGIONS     32U
-#define FLOW_SCHEMA_MAX_SPEC_FIELDS 32U
+#define FLOW_SCHEMA_MAX_NAME           24U
+#define FLOW_SCHEMA_MAX_IDENT          48U
+#define FLOW_SCHEMA_MAX_FIELDS         24U
+#define FLOW_SCHEMA_MAX_LAYOUTS        32U
+#define FLOW_SCHEMA_MAX_REGIONS        32U
+#define FLOW_SCHEMA_MAX_SPEC_FIELDS    32U
+#define FLOW_SCHEMA_MAX_CONTRACT_VARS  16U
+#define FLOW_SCHEMA_MAX_CONTRACT_PREDS 24U
 
 typedef enum {
     FLOW_SCHEMA_OK = 0,
@@ -47,8 +49,22 @@ typedef enum {
 typedef enum {
     FLOW_SCHEMA_KIND_NONE = 0,
     FLOW_SCHEMA_KIND_ARENA = 1,
-    FLOW_SCHEMA_KIND_SPEC = 2
+    FLOW_SCHEMA_KIND_SPEC = 2,
+    FLOW_SCHEMA_KIND_CONTRACT = 3
 } flow_schema_kind_t;
+
+typedef enum {
+    FLOW_CONTRACT_MODE_IGNORE = 0U,
+    FLOW_CONTRACT_MODE_OBSERVE = 1U,
+    FLOW_CONTRACT_MODE_ENFORCE = 2U,
+    FLOW_CONTRACT_MODE_PROVED_STATIC = 3U
+} flow_contract_mode_t;
+
+typedef enum {
+    FLOW_CONTRACT_PRED_PRE = 0U,
+    FLOW_CONTRACT_PRED_POST = 1U,
+    FLOW_CONTRACT_PRED_INV = 2U
+} flow_contract_pred_kind_t;
 
 typedef struct {
     char name[FLOW_SCHEMA_MAX_IDENT];
@@ -103,6 +119,35 @@ typedef struct {
     uint32_t field_count;
     flow_spec_field_t fields[FLOW_SCHEMA_MAX_SPEC_FIELDS];
 } flow_bundle_spec_t;
+
+typedef struct {
+    char name[FLOW_SCHEMA_MAX_IDENT];
+    int64_t min_val;
+    int64_t max_val;
+} flow_contract_var_t;
+
+typedef struct {
+    flow_contract_pred_kind_t kind;
+    char lhs[FLOW_SCHEMA_MAX_IDENT];
+    char cmp_op[4];
+    char rhs_a[FLOW_SCHEMA_MAX_IDENT];
+    char arith_op[4];
+    char rhs_b[FLOW_SCHEMA_MAX_IDENT];
+    bool has_arith;
+} flow_contract_pred_t;
+
+typedef struct {
+    char name[FLOW_SCHEMA_MAX_IDENT];
+    flow_contract_mode_t mode;
+    uint8_t ub_req;
+    uint8_t pure_ok;
+    uint32_t var_count;
+    flow_contract_var_t vars[FLOW_SCHEMA_MAX_CONTRACT_VARS];
+    uint32_t pred_count;
+    flow_contract_pred_t preds[FLOW_SCHEMA_MAX_CONTRACT_PREDS];
+    uint32_t frame_count;
+    char frames[FLOW_SCHEMA_MAX_CONTRACT_VARS][FLOW_SCHEMA_MAX_IDENT];
+} flow_contract_spec_t;
 
 typedef struct {
     flow_schema_err_t code;
@@ -658,6 +703,9 @@ static inline flow_schema_kind_t flow_schema_detect_kind(const char *text, size_
             if (flow_schema__streq_n(toks[0].ptr, toks[0].len, "spec")) {
                 return FLOW_SCHEMA_KIND_SPEC;
             }
+            if (flow_schema__streq_n(toks[0].ptr, toks[0].len, "contract")) {
+                return FLOW_SCHEMA_KIND_CONTRACT;
+            }
         }
         pos = (line_end < len) ? (line_end + 1U) : len;
     }
@@ -886,6 +934,260 @@ static inline flow_schema_fiber_t flow_schema_parse_spec(const char *text, size_
         return err;
     }
     return flow_schema_spec_validate_fiber(out);
+}
+
+static inline void flow_schema_contract_init(flow_contract_spec_t *c) {
+    if (c) {
+        flow_schema__zero_bytes(c, sizeof(*c));
+    }
+}
+
+static inline bool flow_schema__parse_contract_mode(const char *s, uint32_t len,
+                                                    flow_contract_mode_t *out) {
+    if (!s || !out) {
+        return false;
+    }
+    if (flow_schema__streq_n(s, len, "ignore")) {
+        *out = FLOW_CONTRACT_MODE_IGNORE;
+        return true;
+    }
+    if (flow_schema__streq_n(s, len, "observe")) {
+        *out = FLOW_CONTRACT_MODE_OBSERVE;
+        return true;
+    }
+    if (flow_schema__streq_n(s, len, "enforced_trap") ||
+        flow_schema__streq_n(s, len, "enforce")) {
+        *out = FLOW_CONTRACT_MODE_ENFORCE;
+        return true;
+    }
+    if (flow_schema__streq_n(s, len, "proved_static")) {
+        *out = FLOW_CONTRACT_MODE_PROVED_STATIC;
+        return true;
+    }
+    return false;
+}
+
+static inline bool flow_schema__parse_u8_bit(const char *s, uint32_t len, uint8_t *out) {
+    if (!s || !out || len != 1U) {
+        return false;
+    }
+    if (s[0] == '0') {
+        *out = 0U;
+        return true;
+    }
+    if (s[0] == '1') {
+        *out = 1U;
+        return true;
+    }
+    return false;
+}
+
+static inline bool flow_schema__valid_cmp_op(const char *s, uint32_t len) {
+    return flow_schema__streq_n(s, len, "<=") || flow_schema__streq_n(s, len, "<") ||
+           flow_schema__streq_n(s, len, ">=") || flow_schema__streq_n(s, len, ">") ||
+           flow_schema__streq_n(s, len, "==") || flow_schema__streq_n(s, len, "!=");
+}
+
+static inline flow_schema_fiber_t
+flow_schema_contract_validate_fiber(const flow_contract_spec_t *c) {
+    flow_schema_fiber_t res = {FLOW_SCHEMA_OK, 0U, 0U};
+    if (!c) {
+        res.code = FLOW_SCHEMA_ERR_NULL;
+        return res;
+    }
+    if (c->name[0] == '\0' || c->var_count == 0U) {
+        res.code = FLOW_SCHEMA_ERR_SYNTAX;
+        return res;
+    }
+    if (c->var_count > FLOW_SCHEMA_MAX_CONTRACT_VARS ||
+        c->pred_count > FLOW_SCHEMA_MAX_CONTRACT_PREDS ||
+        c->frame_count > FLOW_SCHEMA_MAX_CONTRACT_VARS) {
+        res.code = FLOW_SCHEMA_ERR_OVERFLOW;
+        return res;
+    }
+    if ((c->ub_req != 0U && (uint32_t)c->mode < (uint32_t)FLOW_CONTRACT_MODE_ENFORCE) ||
+        c->pure_ok == 0U) {
+        res.code = FLOW_SCHEMA_ERR_KIND;
+        return res;
+    }
+    for (uint32_t i = 0U; i < c->var_count; i++) {
+        const flow_contract_var_t *v = &c->vars[i];
+        if (v->name[0] == '\0' || v->min_val > v->max_val) {
+            res.code = FLOW_SCHEMA_ERR_BOUNDS;
+            res.index = i;
+            return res;
+        }
+        for (uint32_t j = i + 1U; j < c->var_count; j++) {
+            if (flow_schema__streq(v->name, c->vars[j].name)) {
+                res.code = FLOW_SCHEMA_ERR_DUPLICATE;
+                res.index = j;
+                return res;
+            }
+        }
+    }
+    for (uint32_t i = 0U; i < c->pred_count; i++) {
+        const flow_contract_pred_t *p = &c->preds[i];
+        uint32_t oplen = flow_schema__cstrlen(p->cmp_op);
+        if (p->lhs[0] == '\0' || p->rhs_a[0] == '\0' ||
+            !flow_schema__valid_cmp_op(p->cmp_op, oplen)) {
+            res.code = FLOW_SCHEMA_ERR_SYNTAX;
+            res.index = i;
+            return res;
+        }
+        if (p->has_arith && (p->rhs_b[0] == '\0' ||
+                             (p->arith_op[0] != '+' && p->arith_op[0] != '-'))) {
+            res.code = FLOW_SCHEMA_ERR_SYNTAX;
+            res.index = i;
+            return res;
+        }
+    }
+    return res;
+}
+
+static inline uint64_t flow_schema_contract_hash(const flow_contract_spec_t *c) {
+    if (!c) {
+        return 0ULL;
+    }
+    uint64_t h = 0xCBF29CE484222325ULL;
+    flow_schema__fnv_fixed24(&h, c->name);
+    flow_schema__fnv_le32(&h, (uint32_t)c->mode);
+    flow_schema__fnv_le32(&h, (uint32_t)c->ub_req);
+    flow_schema__fnv_le32(&h, (uint32_t)c->pure_ok);
+    for (uint32_t i = 0U; i < c->var_count; i++) {
+        flow_schema__fnv_fixed24(&h, c->vars[i].name);
+        flow_schema__fnv_le64(&h, (uint64_t)c->vars[i].min_val);
+        flow_schema__fnv_le64(&h, (uint64_t)c->vars[i].max_val);
+    }
+    for (uint32_t i = 0U; i < c->pred_count; i++) {
+        const flow_contract_pred_t *p = &c->preds[i];
+        flow_schema__fnv_le32(&h, (uint32_t)p->kind);
+        flow_schema__fnv_fixed24(&h, p->lhs);
+        flow_schema__fnv_fixed24(&h, p->cmp_op);
+        flow_schema__fnv_fixed24(&h, p->rhs_a);
+        if (p->has_arith) {
+            flow_schema__fnv_fixed24(&h, p->arith_op);
+            flow_schema__fnv_fixed24(&h, p->rhs_b);
+        }
+    }
+    for (uint32_t i = 0U; i < c->frame_count; i++) {
+        flow_schema__fnv_fixed24(&h, c->frames[i]);
+    }
+    return h;
+}
+
+static inline flow_schema_fiber_t flow_schema_parse_contract(const char *text, size_t len,
+                                                             flow_contract_spec_t *out) {
+    flow_schema_fiber_t err = {FLOW_SCHEMA_OK, 0U, 0U};
+    if (!text || !out) {
+        err.code = FLOW_SCHEMA_ERR_NULL;
+        return err;
+    }
+    flow_schema_contract_init(out);
+    bool seen_header = false;
+    uint32_t line_no = 0U;
+    size_t pos = 0U;
+
+    while (pos < len) {
+        line_no++;
+        size_t line_end = pos;
+        while (line_end < len && text[line_end] != '\n') {
+            line_end++;
+        }
+        flow_schema_tok_t toks[8];
+        uint32_t nt = flow_schema__tokenize_line(text + pos, (uint32_t)(line_end - pos), toks, 8U);
+        pos = (line_end < len) ? (line_end + 1U) : len;
+        if (nt == 0U) {
+            continue;
+        }
+        if (flow_schema__streq_n(toks[0].ptr, toks[0].len, "contract")) {
+            if (nt != 5U || seen_header ||
+                !flow_schema__copy_ident(out->name, toks[1].ptr, toks[1].len) ||
+                !flow_schema__parse_contract_mode(toks[2].ptr, toks[2].len, &out->mode) ||
+                !flow_schema__parse_u8_bit(toks[3].ptr, toks[3].len, &out->ub_req) ||
+                !flow_schema__parse_u8_bit(toks[4].ptr, toks[4].len, &out->pure_ok)) {
+                err.code = FLOW_SCHEMA_ERR_SYNTAX;
+                err.index = line_no;
+                return err;
+            }
+            seen_header = true;
+        } else if (flow_schema__streq_n(toks[0].ptr, toks[0].len, "var")) {
+            if (!seen_header || nt != 4U || out->var_count >= FLOW_SCHEMA_MAX_CONTRACT_VARS) {
+                err.code = (out->var_count >= FLOW_SCHEMA_MAX_CONTRACT_VARS)
+                               ? FLOW_SCHEMA_ERR_OVERFLOW
+                               : FLOW_SCHEMA_ERR_SYNTAX;
+                err.index = line_no;
+                return err;
+            }
+            flow_contract_var_t *v = &out->vars[out->var_count];
+            flow_schema__zero_bytes(v, sizeof(*v));
+            if (!flow_schema__copy_ident(v->name, toks[1].ptr, toks[1].len) ||
+                !flow_schema__parse_i64(toks[2].ptr, toks[2].len, &v->min_val) ||
+                !flow_schema__parse_i64(toks[3].ptr, toks[3].len, &v->max_val)) {
+                err.code = FLOW_SCHEMA_ERR_SYNTAX;
+                err.index = line_no;
+                return err;
+            }
+            out->var_count++;
+        } else if (flow_schema__streq_n(toks[0].ptr, toks[0].len, "pre") ||
+                   flow_schema__streq_n(toks[0].ptr, toks[0].len, "post") ||
+                   flow_schema__streq_n(toks[0].ptr, toks[0].len, "inv")) {
+            if (!seen_header || (nt != 4U && nt != 6U) ||
+                out->pred_count >= FLOW_SCHEMA_MAX_CONTRACT_PREDS) {
+                err.code = (out->pred_count >= FLOW_SCHEMA_MAX_CONTRACT_PREDS)
+                               ? FLOW_SCHEMA_ERR_OVERFLOW
+                               : FLOW_SCHEMA_ERR_SYNTAX;
+                err.index = line_no;
+                return err;
+            }
+            flow_contract_pred_t *p = &out->preds[out->pred_count];
+            flow_schema__zero_bytes(p, sizeof(*p));
+            p->kind = flow_schema__streq_n(toks[0].ptr, toks[0].len, "pre")
+                          ? FLOW_CONTRACT_PRED_PRE
+                          : (flow_schema__streq_n(toks[0].ptr, toks[0].len, "post")
+                                 ? FLOW_CONTRACT_PRED_POST
+                                 : FLOW_CONTRACT_PRED_INV);
+            if (!flow_schema__copy_ident(p->lhs, toks[1].ptr, toks[1].len) ||
+                !flow_schema__valid_cmp_op(toks[2].ptr, toks[2].len) || toks[2].len >= 4U ||
+                !flow_schema__copy_ident(p->rhs_a, toks[3].ptr, toks[3].len)) {
+                err.code = FLOW_SCHEMA_ERR_SYNTAX;
+                err.index = line_no;
+                return err;
+            }
+            for (uint32_t k = 0U; k < toks[2].len; k++) {
+                p->cmp_op[k] = toks[2].ptr[k];
+            }
+            if (nt == 6U) {
+                if (toks[4].len != 1U || (toks[4].ptr[0] != '+' && toks[4].ptr[0] != '-') ||
+                    !flow_schema__copy_ident(p->rhs_b, toks[5].ptr, toks[5].len)) {
+                    err.code = FLOW_SCHEMA_ERR_SYNTAX;
+                    err.index = line_no;
+                    return err;
+                }
+                p->arith_op[0] = toks[4].ptr[0];
+                p->has_arith = true;
+            }
+            out->pred_count++;
+        } else if (flow_schema__streq_n(toks[0].ptr, toks[0].len, "frame")) {
+            if (!seen_header || nt != 2U || out->frame_count >= FLOW_SCHEMA_MAX_CONTRACT_VARS ||
+                !flow_schema__copy_ident(out->frames[out->frame_count], toks[1].ptr, toks[1].len)) {
+                err.code = (out->frame_count >= FLOW_SCHEMA_MAX_CONTRACT_VARS)
+                               ? FLOW_SCHEMA_ERR_OVERFLOW
+                               : FLOW_SCHEMA_ERR_SYNTAX;
+                err.index = line_no;
+                return err;
+            }
+            out->frame_count++;
+        } else {
+            err.code = FLOW_SCHEMA_ERR_SYNTAX;
+            err.index = line_no;
+            return err;
+        }
+    }
+    if (!seen_header) {
+        err.code = FLOW_SCHEMA_ERR_KIND;
+        return err;
+    }
+    return flow_schema_contract_validate_fiber(out);
 }
 
 #ifdef __cplusplus

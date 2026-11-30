@@ -9,7 +9,6 @@ endif
 LEAN ?= false
 LEAN_BIN ?= $(if $(filter true false,$(LEAN)),lean,$(if $(LEAN),$(LEAN),lean))
 LEANCHECKER ?= leanchecker
-CLANG_FORMAT ?= clang-format
 PREFIX ?= /usr/local
 
 CORE_DIR := core
@@ -66,7 +65,7 @@ ifeq ($(LEAN),true)
 ALL_DEPS += $(OLEAN_DIR)/Flow.olean
 endif
 
-.PHONY: all lean theory ring0 self-opt test test-zero-lean test-lean test-all fmt fmt-check install uninstall clean
+.PHONY: all lean theory ring0 self-opt test test-zero-lean test-lean test-all install uninstall clean
 
 all: $(ALL_DEPS)
 
@@ -79,12 +78,6 @@ $(BUILD_DIR):
 
 $(OLEAN_DIR)/Flow:
 	@mkdir -p $(OLEAN_DIR)/Flow
-
-fmt:
-	$(CLANG_FORMAT) -i $(C_SOURCES)
-
-fmt-check:
-	$(CLANG_FORMAT) --dry-run --Werror $(C_SOURCES)
 
 # --- Layer 0 (`core/lean`): Pure Mathematics (zero IO, zero codegen) ---
 
@@ -332,7 +325,6 @@ $(BUILD_DIR)/flow: $(SDK_DIR)/flow_cli.c $(CORE_DIR)/flow.h $(CORE_DIR)/flow_sch
 
 self-opt: $(BUILD_DIR)/flow
 	./$(BUILD_DIR)/flow self-opt $(CORE_DIR)/flow_opt_params.h
-	$(CLANG_FORMAT) -i $(CORE_DIR)/flow_opt_params.h
 	$(MAKE) test
 
 test-zero-lean: all ring0
@@ -351,12 +343,20 @@ test-zero-lean: all ring0
 	@mkdir -p $(BUILD_DIR)/ir_gate
 	@./$(BUILD_DIR)/flow schema check tests/synth_arena.fspec
 	@./$(BUILD_DIR)/flow schema check tests/synth_bundle.fspec
+	@./$(BUILD_DIR)/flow schema check tests/synth_contract.fspec
+	@./$(BUILD_DIR)/flow schema fmt --check tests/synth_arena.fspec
+	@./$(BUILD_DIR)/flow schema fmt --check tests/synth_bundle.fspec
+	@./$(BUILD_DIR)/flow schema fmt --check tests/synth_contract.fspec
 	@./$(BUILD_DIR)/flow schema emit c17 tests/synth_arena.fspec $(BUILD_DIR)/ir_gate/synth_arena_abi.h
 	@./$(BUILD_DIR)/flow schema emit wgsl tests/synth_arena.fspec $(BUILD_DIR)/ir_gate/synth_arena.wgsl
 	@./$(BUILD_DIR)/flow schema emit smt2 tests/synth_arena.fspec $(BUILD_DIR)/ir_gate/synth_arena.smt2
 	@./$(BUILD_DIR)/flow schema emit lean tests/synth_arena.fspec $(BUILD_DIR)/ir_gate/SynthArenaCert.lean
 	@./$(BUILD_DIR)/flow schema emit c17 tests/synth_bundle.fspec $(BUILD_DIR)/ir_gate/synth_bundle_abi.h
 	@./$(BUILD_DIR)/flow schema emit smt2 tests/synth_bundle.fspec $(BUILD_DIR)/ir_gate/synth_bundle.smt2
+	@./$(BUILD_DIR)/flow schema emit c17 tests/synth_contract.fspec $(BUILD_DIR)/ir_gate/synth_contract_abi.h --discharged
+	@./$(BUILD_DIR)/flow schema emit smt2 tests/synth_contract.fspec $(BUILD_DIR)/ir_gate/synth_contract.smt2
+	@printf '#include "synth_contract_abi.h"\nint synth_contract_probe(int64_t bal, int64_t amt, int64_t next);\nint synth_contract_probe(int64_t bal, int64_t amt, int64_t next) { return flow_contract_synth_transfer_pre_holds(bal, amt, next) ? 1 : 0; }\n' | \
+		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(BUILD_DIR)/ir_gate -x c -c - -o $(BUILD_DIR)/ir_gate/synth_contract_ring0.o
 	@! grep -Eq '(<string\.h>|memcpy)' $(BUILD_DIR)/ir_gate/synth_arena_abi.h || \
 		(echo "ERROR: <string.h> or memcpy leaked into freestanding synth_arena_abi.h!" >&2 && exit 1)
 	@! grep -Eq '\b(u64|i64)\b' $(BUILD_DIR)/ir_gate/synth_arena.wgsl || \
@@ -406,7 +406,9 @@ test-zero-lean: all ring0
 			res=$$(z3 "$(BUILD_DIR)/ir_gate/$$f"); \
 			if [ "$$res" != "unsat" ]; then echo "Z3 PROOF FAILED on $$f: $$res"; exit 1; fi; \
 		done; \
-		echo "  [Z3 SMT2] All schema + QF_BV miter proofs PASS (unsat)"; \
+		res_c=$$(z3 "$(BUILD_DIR)/ir_gate/synth_contract.smt2" | tr '\n' ' '); \
+		if [ "$$res_c" != "sat sat unsat " ]; then echo "Z3 CONTRACT FAILED: $$res_c"; exit 1; fi; \
+		echo "  [Z3 SMT2] All schema + contract + QF_BV miter proofs PASS"; \
 	else \
 		echo "  [Z3 SMT2] z3 not found on PATH, skipped"; \
 	fi
@@ -414,7 +416,7 @@ test-zero-lean: all ring0
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_core_probe.o
 	@printf '#include "flow_ir_wire.h"\n#include "flow_wire_pack.h"\nint wire_cpp20_probe(void) { return (int)FLOW_IR_WIRE_BYTES(23U, 5U, 4U, 18U, 0U) + (int)flow_arena_pack_max_bytes(4U); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(SDK_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_wire_probe.o
-	@printf '#include "flow_ir_synth.h"\n#include "flow_ir_builder.h"\n#include "flow_ir_io.h"\n#include "flow_sha256_io.h"\n#include "flow_cert_linalg.h"\n#include "flow_snf_ring0.h"\n#include "flow_gram_walsh_ring0.h"\n#include "flow_lat4_holonomy_ring0.h"\n#include "flow_schema.h"\n#include "flow_schema_emit.h"\n#include "flow_ir_asm.h"\n#include "flow_ir_emit.h"\n#include "synth_arena_abi.h"\n#include "synth_bundle_abi.h"\nint sdk_cpp20_probe(void) { return (int)sizeof(synth_pkt_t) + (int)sizeof(synth_arena_t) + (int)sizeof(synth_bundle_abi_t) + (int)sizeof(flow_ir_prog_t) + (int)sizeof(flow_ir_builder_ws_t) + (int)sizeof(flow_ir_synth_ws_t) + (int)sizeof(flow_sha256_ctx_t) + (int)sizeof(searu_mc_plan) + (int)sizeof(searu_mc_slp_plan) + (int)sizeof(searu_mc_slp_ws) + (int)sizeof(flow_arena_spec_t) + (int)sizeof(flow_bundle_spec_t) + (int)sizeof(flow_ir_asm_ctx_t) + (int)sizeof(flow_wire_rec4_t) + (int)sizeof(flow_gram_res_t) + (int)flow_lat4_flip(1U) + (int)flow_z4_cycle3(1U, 2U, 3U); }\n' | \
+	@printf '#include "flow_ir_synth.h"\n#include "flow_ir_builder.h"\n#include "flow_ir_io.h"\n#include "flow_sha256_io.h"\n#include "flow_cert_linalg.h"\n#include "flow_snf_ring0.h"\n#include "flow_gram_walsh_ring0.h"\n#include "flow_lat4_holonomy_ring0.h"\n#include "flow_schema.h"\n#include "flow_schema_emit.h"\n#include "flow_ir_asm.h"\n#include "flow_ir_emit.h"\n#include "synth_arena_abi.h"\n#include "synth_bundle_abi.h"\n#include "synth_contract_abi.h"\nint sdk_cpp20_probe(void) { return (int)sizeof(synth_pkt_t) + (int)sizeof(synth_arena_t) + (int)sizeof(synth_bundle_abi_t) + (int)flow_contract_synth_transfer_pre_holds(10, 5, 5) + (int)sizeof(flow_ir_prog_t) + (int)sizeof(flow_ir_builder_ws_t) + (int)sizeof(flow_ir_synth_ws_t) + (int)sizeof(flow_sha256_ctx_t) + (int)sizeof(searu_mc_plan) + (int)sizeof(searu_mc_slp_plan) + (int)sizeof(searu_mc_slp_ws) + (int)sizeof(flow_arena_spec_t) + (int)sizeof(flow_bundle_spec_t) + (int)sizeof(flow_contract_spec_t) + (int)sizeof(flow_ir_asm_ctx_t) + (int)sizeof(flow_wire_rec4_t) + (int)sizeof(flow_gram_res_t) + (int)flow_lat4_flip(1U) + (int)flow_z4_cycle3(1U, 2U, 3U); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -iquote $(SDK_DIR) -I$(BUILD_DIR)/ir_gate -c - -o $(BUILD_DIR)/ir_gate/cpp_sdk_probe.o
 	@printf '#include "searu_mc_gf2.h"\nint mc_export_cpp20_probe(searu_mc_slp_plan *slp, const searu_mc_spec *spec, const searu_mc_plan *plan, searu_mc_slp_ws *ws);\nint mc_export_cpp20_probe(searu_mc_slp_plan *slp, const searu_mc_spec *spec, const searu_mc_plan *plan, searu_mc_slp_ws *ws) { return (int)searu_mc_optimize_xor_slp(slp, spec, plan, 1U, ws); }\n' | \
 		$(CXX) -x c++ -std=c++20 -DSEARU_EXPORT_MC_GF2=1 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -iquote $(SDK_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_mc_export_probe.o

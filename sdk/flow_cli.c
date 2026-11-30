@@ -21,6 +21,7 @@ static uint8_t g_synth_buf[FLOW_IR_MAX_FILE_BYTES];
 static flow_ir_synth_ws_t g_synth_ws;
 static flow_arena_spec_t g_cli_arena;
 static flow_bundle_spec_t g_cli_spec;
+static flow_contract_spec_t g_cli_contract;
 static flow_ir_asm_ctx_t g_cli_asm_ctx;
 static char g_cli_src[131072];
 static char g_cli_emit[262144];
@@ -1888,22 +1889,84 @@ static bool cli_write_text_file(const char *path, const char *src, size_t len) {
     return (w == len) && (rc == 0);
 }
 
+static uint64_t cli_schema_hash_for_kind(flow_schema_kind_t kind) {
+    if (kind == FLOW_SCHEMA_KIND_ARENA) {
+        return flow_schema_arena_hash(&g_cli_arena);
+    }
+    if (kind == FLOW_SCHEMA_KIND_SPEC) {
+        return flow_schema_spec_hash(&g_cli_spec);
+    }
+    if (kind == FLOW_SCHEMA_KIND_CONTRACT) {
+        return flow_schema_contract_hash(&g_cli_contract);
+    }
+    return 0ULL;
+}
+
+static flow_schema_fiber_t cli_schema_parse_for_kind(flow_schema_kind_t kind, const char *src,
+                                                     size_t len, flow_arena_spec_t *arena_out,
+                                                     flow_bundle_spec_t *spec_out,
+                                                     flow_contract_spec_t *contract_out) {
+    if (kind == FLOW_SCHEMA_KIND_ARENA) {
+        return flow_schema_parse_arena(src, len, arena_out);
+    }
+    if (kind == FLOW_SCHEMA_KIND_SPEC) {
+        return flow_schema_parse_spec(src, len, spec_out);
+    }
+    return flow_schema_parse_contract(src, len, contract_out);
+}
+
 static int cmd_schema(int argc, char **argv) {
     if (argc < 4) {
         fprintf(stderr, "Usage:\n  flow schema check <in.fspec>\n"
                         "  flow schema hash <in.fspec>\n"
-                        "  flow schema emit <c17|wgsl|smt2|lean> <in.fspec> <out>\n");
+                        "  flow schema fmt <in.fspec> [out.fspec|--check]\n"
+                        "  flow schema emit <c17|wgsl|smt2|lean> <in.fspec> <out> [--discharged]\n");
         return 2;
     }
     const char *sub = argv[2];
-    const char *in_path = (strcmp(sub, "emit") == 0) ? argv[4] : argv[3];
-    if (strcmp(sub, "emit") == 0 && argc != 6) {
-        fprintf(stderr, "Usage: flow schema emit <c17|wgsl|smt2|lean> <in.fspec> <out>\n");
-        return 2;
-    }
-    if (strcmp(sub, "emit") != 0 && argc != 4) {
-        fprintf(stderr, "Usage: flow schema <check|hash> <in.fspec>\n");
-        return 2;
+    bool discharged = false;
+    bool fmt_check = false;
+    const char *fmt_out = "-";
+    const char *in_path = NULL;
+
+    if (strcmp(sub, "emit") == 0) {
+        if (argc < 6 || argc > 7) {
+            fprintf(stderr,
+                    "Usage: flow schema emit <c17|wgsl|smt2|lean> <in.fspec> <out> [--discharged]\n");
+            return 2;
+        }
+        in_path = argv[4];
+        if (argc == 7) {
+            if (strcmp(argv[6], "--discharged") != 0) {
+                fprintf(stderr, "schema emit: unknown flag '%s'\n", argv[6]);
+                return 2;
+            }
+            discharged = true;
+        }
+    } else if (strcmp(sub, "fmt") == 0) {
+        if (argc == 4) {
+            in_path = argv[3];
+        } else if (argc == 5) {
+            if (strcmp(argv[3], "--check") == 0) {
+                fmt_check = true;
+                in_path = argv[4];
+            } else if (strcmp(argv[4], "--check") == 0) {
+                fmt_check = true;
+                in_path = argv[3];
+            } else {
+                in_path = argv[3];
+                fmt_out = argv[4];
+            }
+        } else {
+            fprintf(stderr, "Usage: flow schema fmt <in.fspec> [out.fspec|--check]\n");
+            return 2;
+        }
+    } else {
+        if (argc != 4) {
+            fprintf(stderr, "Usage: flow schema <check|hash> <in.fspec>\n");
+            return 2;
+        }
+        in_path = argv[3];
     }
 
     size_t src_len = 0U;
@@ -1913,19 +1976,14 @@ static int cmd_schema(int argc, char **argv) {
     }
     flow_schema_kind_t kind = flow_schema_detect_kind(g_cli_src, src_len);
     if (kind == FLOW_SCHEMA_KIND_NONE) {
-        fprintf(stderr, "schema: unknown or missing 'arena'/'spec' header in '%s'\n", in_path);
+        fprintf(stderr, "schema: unknown or missing 'arena'/'spec'/'contract' header in '%s'\n",
+                in_path);
         return 1;
     }
 
-    uint64_t hash = 0ULL;
-    flow_schema_fiber_t st = {FLOW_SCHEMA_OK, 0U, 0U};
-    if (kind == FLOW_SCHEMA_KIND_ARENA) {
-        st = flow_schema_parse_arena(g_cli_src, src_len, &g_cli_arena);
-        hash = flow_schema_arena_hash(&g_cli_arena);
-    } else {
-        st = flow_schema_parse_spec(g_cli_src, src_len, &g_cli_spec);
-        hash = flow_schema_spec_hash(&g_cli_spec);
-    }
+    flow_schema_fiber_t st = cli_schema_parse_for_kind(kind, g_cli_src, src_len, &g_cli_arena,
+                                                       &g_cli_spec, &g_cli_contract);
+    uint64_t hash = cli_schema_hash_for_kind(kind);
     if (st.code != FLOW_SCHEMA_OK) {
         fprintf(stderr, "schema: validation failed in '%s' (err=%u, index=%u, aux=%u)\n", in_path,
                 (unsigned)st.code, st.index, st.aux);
@@ -1937,8 +1995,47 @@ static int cmd_schema(int argc, char **argv) {
         return 0;
     }
     if (strcmp(sub, "check") == 0) {
-        printf("  [FLOW-SCHEMA] %s (%s) PASS hash=0x%016llX\n", in_path,
-               (kind == FLOW_SCHEMA_KIND_ARENA) ? "arena" : "spec", (unsigned long long)hash);
+        const char *kname = (kind == FLOW_SCHEMA_KIND_ARENA)
+                                ? "arena"
+                                : ((kind == FLOW_SCHEMA_KIND_SPEC) ? "spec" : "contract");
+        printf("  [FLOW-SCHEMA] %s (%s) PASS hash=0x%016llX\n", in_path, kname,
+               (unsigned long long)hash);
+        return 0;
+    }
+    if (strcmp(sub, "fmt") == 0) {
+        size_t out_len = 0U;
+        flow_schema_err_t rc =
+            flow_schema_fmt(g_cli_src, src_len, g_cli_emit, sizeof(g_cli_emit), &out_len);
+        if (rc != FLOW_SCHEMA_OK) {
+            fprintf(stderr, "schema fmt: formatting failed on '%s' (err=%u)\n", in_path,
+                    (unsigned)rc);
+            return 1;
+        }
+        flow_arena_spec_t rt_arena;
+        flow_bundle_spec_t rt_spec;
+        flow_contract_spec_t rt_contract;
+        flow_schema_fiber_t rt_st = cli_schema_parse_for_kind(kind, g_cli_emit, out_len, &rt_arena,
+                                                              &rt_spec, &rt_contract);
+        uint64_t rt_hash = (kind == FLOW_SCHEMA_KIND_ARENA)
+                               ? flow_schema_arena_hash(&rt_arena)
+                               : ((kind == FLOW_SCHEMA_KIND_SPEC)
+                                      ? flow_schema_spec_hash(&rt_spec)
+                                      : flow_schema_contract_hash(&rt_contract));
+        if (rt_st.code != FLOW_SCHEMA_OK || rt_hash != hash) {
+            fprintf(stderr, "schema fmt: self-verification hash drift on '%s'\n", in_path);
+            return 1;
+        }
+        if (fmt_check) {
+            if (out_len != src_len || memcmp(g_cli_emit, g_cli_src, src_len) != 0) {
+                fprintf(stderr, "schema fmt: '%s' is not canonically formatted\n", in_path);
+                return 1;
+            }
+            return 0;
+        }
+        if (!cli_write_text_file(fmt_out, g_cli_emit, out_len)) {
+            fprintf(stderr, "schema fmt: failed to write '%s'\n", fmt_out);
+            return 1;
+        }
         return 0;
     }
     if (strcmp(sub, "emit") == 0) {
@@ -1960,7 +2057,7 @@ static int cmd_schema(int argc, char **argv) {
                 rc = flow_schema_emit_arena_lean(&g_cli_arena, g_cli_emit, sizeof(g_cli_emit),
                                                  &out_len);
             }
-        } else {
+        } else if (kind == FLOW_SCHEMA_KIND_SPEC) {
             if (strcmp(lang, "c17") == 0) {
                 rc = flow_schema_emit_spec_c17(&g_cli_spec, g_cli_emit, sizeof(g_cli_emit),
                                                &out_len);
@@ -1970,6 +2067,14 @@ static int cmd_schema(int argc, char **argv) {
             } else if (strcmp(lang, "lean") == 0) {
                 rc = flow_schema_emit_spec_lean(&g_cli_spec, g_cli_emit, sizeof(g_cli_emit),
                                                 &out_len);
+            }
+        } else {
+            if (strcmp(lang, "c17") == 0) {
+                rc = flow_schema_emit_contract_c17(&g_cli_contract, discharged, g_cli_emit,
+                                                   sizeof(g_cli_emit), &out_len);
+            } else if (strcmp(lang, "smt2") == 0) {
+                rc = flow_schema_emit_contract_smt2(&g_cli_contract, g_cli_emit, sizeof(g_cli_emit),
+                                                    &out_len);
             }
         }
         if (rc != FLOW_SCHEMA_OK) {
@@ -2198,7 +2303,8 @@ int main(int argc, char **argv) {
             "searu-verify\n  flow self-opt [out_params.h]\n  flow fir-synth <in.fir> <out.fir> "
             "[--name <mod>] [--max-depth <D>] [--max-and <K>]\n"
             "  flow schema <check|hash> <in.fspec>\n"
-            "  flow schema emit <c17|wgsl|smt2|lean> <in.fspec> <out>\n"
+            "  flow schema fmt <in.fspec> [out.fspec|--check]\n"
+            "  flow schema emit <c17|wgsl|smt2|lean> <in.fspec> <out> [--discharged]\n"
             "  flow fir asm <in.fasm> <out.fir>\n"
             "  flow fir emit <c17|smt2|lean> <in.fir> <out> [--name <ident>]\n"
             "  flow fir equiv <a.fir> <b.fir> <out.smt2>\n"
