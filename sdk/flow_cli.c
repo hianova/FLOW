@@ -2274,6 +2274,24 @@ int main(int argc, char **argv) {
         printf("FLOW %s\n", FLOW_VERSION_STRING);
         return 0;
     }
+    bool is_help = (argc >= 2 && (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0));
+    if (is_help) {
+        fprintf(stdout,
+                "Usage:\n  flow verify <bundle.flow>\n  flow run <bundle.flow>\n  flow "
+                "searu-verify\n  flow self-opt [out_params.h]\n  flow fir-synth <in.fir> <out.fir> "
+                "[--name <mod>] [--max-depth <D>] [--max-and <K>]\n"
+                "  flow schema <check|hash> <in.fspec>\n"
+                "  flow schema fmt <in.fspec> [out.fspec|--check]\n"
+                "  flow schema emit <c17|wgsl|smt2|lean> <in.fspec> <out> [--discharged]\n"
+                "  flow fir asm <in.fasm> <out.fir>\n"
+                "  flow fir emit <c17|smt2|lean> <in.fir> <out> [--name <ident>]\n"
+                "  flow fir equiv <a.fir> <b.fir> <out.smt2>\n"
+                "  flow fir pack <in.fir> <out.fir2>\n"
+                "  flow fir unpack <in.fir2> <out.fir>\n"
+                "  flow arena pack <in.bin> <out.flwa>\n"
+                "  flow arena unpack <in.flwa> <out.bin>\n");
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "searu-verify") == 0) {
         return cmd_searu_verify();
     }
