@@ -1,0 +1,141 @@
+#ifndef FLOW_DATA_ENVELOPE_H
+#define FLOW_DATA_ENVELOPE_H
+
+#include "flow_wire_pack.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ============================================================================
+ * FLOW_DATA_ENVELOPE — Freestanding Packed Binary Data Envelope ("FLWA")
+ * ============================================================================
+ * Shared packed binary wire interface (`FLOW_ARENA_PACK_MAGIC` = 0x41574C46,
+ * "FLWA") for causal data snapshots across FLOW & fleet ingest pipelines.
+ *
+ * Layout (40 bytes little-endian, matching Python struct "<IHHQQIIII"):
+ *   [0..4)   magic         = FLOW_DATA_ENV_MAGIC (FLOW_ARENA_PACK_MAGIC, "FLWA")
+ *   [4..6)   version       = FLOW_DATA_ENV_VERSION (1)
+ *   [6..8)   flags         = user/codec flags
+ *   [8..16)  schema_hash   = 64-bit schema identity hash
+ *   [16..24) as_of_utc     = UTC epoch timestamp (seconds)
+ *   [24..28) record_size   = bytes per record
+ *   [28..32) record_count  = number of records
+ *   [32..36) payload_bytes = record_count * record_size (overflow-checked)
+ *   [36..40) crc32         = IEEE 802.3 CRC-32 over payload[0..payload_bytes)
+ *
+ * Zero heap, zero stdio, zero string.h, zero division, zero FPU/SIMD,
+ * zero indirect calls (blr/br), zero jump tables, C17 & C++20 clean.
+ * ============================================================================ */
+
+#define FLOW_DATA_ENV_MAGIC     FLOW_ARENA_PACK_MAGIC /* 0x41574C46U ("FLWA") */
+#define FLOW_DATA_ENV_VERSION   UINT16_C(1)
+#define FLOW_DATA_ENV_HDR_BYTES 40U
+
+typedef struct __attribute__((packed)) {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t flags;
+    uint64_t schema_hash;
+    uint64_t as_of_utc;
+    uint32_t record_size;
+    uint32_t record_count;
+    uint32_t payload_bytes;
+    uint32_t crc32;
+} flow_data_env_hdr_t;
+
+#ifdef __cplusplus
+static_assert(sizeof(flow_data_env_hdr_t) == 40U, "flow_data_env_hdr_t must be 40 bytes");
+#else
+_Static_assert(sizeof(flow_data_env_hdr_t) == 40U, "flow_data_env_hdr_t must be 40 bytes");
+#endif
+
+static inline uint32_t flow_data_env_crc32(const uint8_t *buf, size_t len) {
+    if (len == 0U || !buf) {
+        return UINT32_C(0);
+    }
+    uint32_t crc = UINT32_C(0xFFFFFFFF);
+    for (size_t i = 0U; i < len; ++i) {
+        crc ^= (uint32_t)buf[i];
+        for (uint32_t b = 0U; b < 8U; ++b) {
+            uint32_t mask = UINT32_C(0) - (crc & UINT32_C(1));
+            crc = (crc >> 1U) ^ (UINT32_C(0xEDB88320) & mask);
+        }
+    }
+    return ~crc;
+}
+
+static inline bool flow_data_env_init_hdr(flow_data_env_hdr_t *hdr, uint64_t schema_hash,
+                                          uint64_t as_of_utc, uint32_t record_size,
+                                          uint32_t record_count, uint32_t payload_bytes,
+                                          uint16_t flags, const uint8_t *payload) {
+    if (!hdr) {
+        return false;
+    }
+    uint64_t expected_bytes = (uint64_t)record_count * (uint64_t)record_size;
+    if (expected_bytes != (uint64_t)payload_bytes) {
+        return false;
+    }
+    if (payload_bytes > UINT32_C(0) && !payload) {
+        return false;
+    }
+    uint32_t crc = flow_data_env_crc32(payload, (size_t)payload_bytes);
+    uint8_t *raw = (uint8_t *)hdr;
+    flow_ir_wire_write_le32(raw + 0U, FLOW_DATA_ENV_MAGIC);
+    flow_ir_wire_write_le16(raw + 4U, FLOW_DATA_ENV_VERSION);
+    flow_ir_wire_write_le16(raw + 6U, flags);
+    flow_ir_wire_write_le64(raw + 8U, schema_hash);
+    flow_ir_wire_write_le64(raw + 16U, as_of_utc);
+    flow_ir_wire_write_le32(raw + 24U, record_size);
+    flow_ir_wire_write_le32(raw + 28U, record_count);
+    flow_ir_wire_write_le32(raw + 32U, payload_bytes);
+    flow_ir_wire_write_le32(raw + 36U, crc);
+    return true;
+}
+
+static inline bool flow_data_env_validate(const uint8_t *buf, size_t total_len,
+                                          uint64_t expected_schema_hash,
+                                          const flow_data_env_hdr_t **out_hdr,
+                                          const uint8_t **out_payload) {
+    if (!buf || total_len < (size_t)FLOW_DATA_ENV_HDR_BYTES) {
+        return false;
+    }
+    uint32_t magic = flow_ir_wire_read_le32(buf + 0U);
+    uint16_t version = flow_ir_wire_read_le16(buf + 4U);
+    uint64_t schema_hash = flow_ir_wire_read_le64(buf + 8U);
+    uint32_t record_size = flow_ir_wire_read_le32(buf + 24U);
+    uint32_t record_count = flow_ir_wire_read_le32(buf + 28U);
+    uint32_t payload_bytes = flow_ir_wire_read_le32(buf + 32U);
+    uint32_t crc32 = flow_ir_wire_read_le32(buf + 36U);
+
+    if (magic != FLOW_DATA_ENV_MAGIC || version != FLOW_DATA_ENV_VERSION) {
+        return false;
+    }
+    if (expected_schema_hash != UINT64_C(0) && schema_hash != expected_schema_hash) {
+        return false;
+    }
+    uint64_t expected_bytes = (uint64_t)record_count * (uint64_t)record_size;
+    if (expected_bytes != (uint64_t)payload_bytes) {
+        return false;
+    }
+    if (total_len - (size_t)FLOW_DATA_ENV_HDR_BYTES != (size_t)payload_bytes) {
+        return false;
+    }
+    const uint8_t *payload = buf + (size_t)FLOW_DATA_ENV_HDR_BYTES;
+    if (flow_data_env_crc32(payload, (size_t)payload_bytes) != crc32) {
+        return false;
+    }
+    if (out_hdr) {
+        *out_hdr = (const flow_data_env_hdr_t *)buf;
+    }
+    if (out_payload) {
+        *out_payload = payload;
+    }
+    return true;
+}
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* FLOW_DATA_ENVELOPE_H */
