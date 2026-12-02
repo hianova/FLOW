@@ -134,6 +134,105 @@ static inline bool flow_data_env_validate(const uint8_t *buf, size_t total_len,
     return true;
 }
 
+static inline uint32_t flow_wire_pack_env64(const uint8_t *cells64,
+                                            uint32_t cell_count,
+                                            uint64_t schema_hash,
+                                            uint64_t as_of_utc,
+                                            uint8_t *out,
+                                            uint32_t out_cap) {
+    if (!cells64 || !out || cell_count == 0U || cell_count > FLOW_ARENA_PACK_MAX_CELLS) {
+        return 0U;
+    }
+    uint64_t payload64 = (uint64_t)cell_count * (uint64_t)FLOW_ARENA_PACK_CELL_B;
+    uint64_t total64 = (uint64_t)FLOW_DATA_ENV_HDR_BYTES + payload64;
+    if (payload64 > (uint64_t)UINT32_MAX || total64 > (uint64_t)out_cap) {
+        return 0U;
+    }
+    uint32_t payload_bytes = (uint32_t)payload64;
+    flow_data_env_hdr_t hdr;
+    if (!flow_data_env_init_hdr(&hdr, schema_hash, as_of_utc,
+                                (uint32_t)FLOW_ARENA_PACK_CELL_B, cell_count,
+                                payload_bytes, UINT16_C(0), cells64)) {
+        return 0U;
+    }
+    const uint8_t *hdr_bytes = (const uint8_t *)&hdr;
+    for (uint32_t i = 0U; i < (uint32_t)FLOW_DATA_ENV_HDR_BYTES; ++i) {
+        out[i] = hdr_bytes[i];
+    }
+    uint8_t *dst = out + (uint32_t)FLOW_DATA_ENV_HDR_BYTES;
+    for (uint32_t i = 0U; i < payload_bytes; ++i) {
+        dst[i] = cells64[i];
+    }
+    return (uint32_t)total64;
+}
+
+static inline uint32_t flow_wire_unpack_env64(const uint8_t *in,
+                                              uint32_t in_len,
+                                              uint64_t expected_schema_hash,
+                                              uint8_t *out_cells64,
+                                              uint32_t max_cells,
+                                              uint32_t *out_count,
+                                              uint64_t *as_of_utc_out) {
+    if (!in || !out_cells64 || !out_count || max_cells == 0U) {
+        return 0U;
+    }
+    const flow_data_env_hdr_t *hdr = NULL;
+    const uint8_t *payload = NULL;
+    if (!flow_data_env_validate(in, (size_t)in_len, expected_schema_hash, &hdr, &payload) ||
+        !hdr || !payload) {
+        return 0U;
+    }
+    uint32_t record_size = flow_ir_wire_read_le32(in + 24U);
+    uint32_t record_count = flow_ir_wire_read_le32(in + 28U);
+    uint32_t payload_bytes = flow_ir_wire_read_le32(in + 32U);
+    if (record_size != (uint32_t)FLOW_ARENA_PACK_CELL_B ||
+        record_count == 0U || record_count > max_cells) {
+        return 0U;
+    }
+    for (uint32_t i = 0U; i < payload_bytes; ++i) {
+        out_cells64[i] = payload[i];
+    }
+    *out_count = record_count;
+    if (as_of_utc_out) {
+        *as_of_utc_out = flow_ir_wire_read_le64(in + 16U);
+    }
+    return 1U;
+}
+
+static inline uint32_t flow_wire_pack_sparse64(const uint8_t *cells64,
+                                               uint32_t cell_count,
+                                               uint8_t *out,
+                                               uint32_t out_cap) {
+    if (!cells64 || !out || cell_count == 0U || cell_count > FLOW_ARENA_PACK_MAX_CELLS) {
+        return 0U;
+    }
+    size_t raw_len = (size_t)cell_count * (size_t)FLOW_ARENA_PACK_CELL_B;
+    size_t out_len = 0U;
+    if (!flow_arena_pack_bytes(cells64, raw_len, out, (size_t)out_cap, &out_len) ||
+        out_len > (size_t)UINT32_MAX) {
+        return 0U;
+    }
+    return (uint32_t)out_len;
+}
+
+static inline uint32_t flow_wire_unpack_sparse64(const uint8_t *in,
+                                                 uint32_t in_len,
+                                                 uint8_t *out_cells64,
+                                                 uint32_t max_cells,
+                                                 uint32_t *out_count) {
+    if (!in || !out_cells64 || !out_count || max_cells == 0U ||
+        max_cells > FLOW_ARENA_PACK_MAX_CELLS) {
+        return 0U;
+    }
+    size_t raw_cap = (size_t)max_cells * (size_t)FLOW_ARENA_PACK_CELL_B;
+    size_t raw_len = 0U;
+    if (!flow_arena_unpack_bytes(in, (size_t)in_len, out_cells64, raw_cap, &raw_len)) {
+        return 0U;
+    }
+    *out_count = (uint32_t)(raw_len >> 6U);
+    return 1U;
+}
+
 #ifdef __cplusplus
 }
 #endif
