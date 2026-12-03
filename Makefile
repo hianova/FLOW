@@ -35,8 +35,9 @@ SEARU_LIB_CFLAGS := -std=c17 -mgeneral-regs-only \
                     -Wall -Wextra -Wpedantic -Wundef -Wmissing-prototypes -Werror -O2
 
 C_SOURCES := $(CORE_DIR)/flow_opt_params.h $(CORE_DIR)/flow.h $(CORE_DIR)/flow_cholesky_sdd.h \
-             $(CORE_DIR)/flow_schema_rt.h $(CORE_DIR)/searu.h $(SDK_DIR)/flow_ir_wire.h \
-             $(SDK_DIR)/flow_wire_pack.h $(SDK_DIR)/flow_data_envelope.h $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_builder.h \
+             $(CORE_DIR)/flow_schema_rt.h $(CORE_DIR)/flow_arena_common.h $(CORE_DIR)/searu.h \
+             $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_wire_pack.h $(SDK_DIR)/flow_data_envelope.h \
+             $(SDK_DIR)/flow_domain_cli.h $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_builder.h \
              $(SDK_DIR)/flow_ir_io.h $(SDK_DIR)/flow_sha256.h $(SDK_DIR)/flow_sha256_io.h \
              $(SDK_DIR)/flow_cert_linalg.h $(SDK_DIR)/flow_snf_ring0.h \
              $(SDK_DIR)/flow_gram_walsh_ring0.h $(SDK_DIR)/flow_lat4_holonomy_ring0.h \
@@ -425,8 +426,16 @@ test-zero-lean: all ring0 oracle
 	else \
 		echo "  [Z3 SMT2] z3 not found on PATH, skipped"; \
 	fi
-	@printf '#include "flow.h"\n#include "flow_cholesky_sdd.h"\n#include "flow_schema_rt.h"\n#include "searu.h"\nint core_cpp20_probe(void) { return (int)sizeof(flow_cell) + (int)sizeof(searu_result) + (int)flow_schema__u16_to_i16(1U); }\n' | \
+	@printf '#include "flow.h"\n#include "flow_cholesky_sdd.h"\n#include "flow_schema_rt.h"\n#include "flow_arena_common.h"\n#include "searu.h"\nint core_cpp20_probe(void) { flow_cell c; flow_arena_cell_zero(c); return (int)sizeof(flow_cell) + (int)sizeof(flow_arena_cert_cell_t) + (int)sizeof(searu_result) + (int)flow_schema__u16_to_i16(1U); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_core_probe.o
+	@printf '#include "flow_domain_cli.h"\nint cli_c17_probe(void);\nint cli_c17_probe(void) { int64_t v = 0; return flow_cli_parse_i64("42", &v) ? (int)v : -1; }\n' | \
+		$(CC) $(CFLAGS) -Wconversion -iquote $(SDK_DIR) -x c -c - -o $(BUILD_DIR)/ir_gate/c_domain_cli_probe.o
+	@printf '#include "flow_domain_cli.h"\nint cli_cpp20_probe(void) { int64_t v = 0; return flow_cli_parse_i64("42", &v) ? (int)v : -1; }\n' | \
+		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(SDK_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_domain_cli_probe.o
+	@printf '#include "flow_arena_common.h"\nvoid flow_arena_common_probe(uint8_t out[64], const flow_arena_cert_cell_t *in, flow_arena_cert_cell_t *dst);\nvoid flow_arena_common_probe(uint8_t out[64], const flow_arena_cert_cell_t *in, flow_arena_cert_cell_t *dst) { flow_arena_cert_cell_pack_bytes(out, in); flow_arena_cert_cell_unpack_bytes(out, dst); }\n' | \
+		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(CORE_DIR) -x c -c - -o $(BUILD_DIR)/ir_gate/flow_arena_common_ring0.o
+	@test -z "$$(nm -u $(BUILD_DIR)/ir_gate/flow_arena_common_ring0.o)" || \
+		(echo "ERROR: Undefined symbols in freestanding flow_arena_common_ring0.o!" >&2 && exit 1)
 	@printf '#include "flow_ir_wire.h"\n#include "flow_wire_pack.h"\n#include "flow_data_envelope.h"\nint wire_cpp20_probe(void) { return (int)FLOW_IR_WIRE_BYTES(23U, 5U, 4U, 18U, 0U) + (int)flow_arena_pack_max_bytes(4U) + (int)sizeof(flow_data_env_hdr_t); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(SDK_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_wire_probe.o
 	@printf '#include "flow_ir_synth.h"\n#include "flow_ir_builder.h"\n#include "flow_ir_io.h"\n#include "flow_sha256_io.h"\n#include "flow_cert_linalg.h"\n#include "flow_snf_ring0.h"\n#include "flow_gram_walsh_ring0.h"\n#include "flow_lat4_holonomy_ring0.h"\n#include "flow_schema.h"\n#include "flow_schema_emit.h"\n#include "flow_ir_asm.h"\n#include "flow_ir_emit.h"\n#include "synth_arena_abi.h"\n#include "synth_bundle_abi.h"\n#include "synth_contract_abi.h"\nint sdk_cpp20_probe(void) { return (int)sizeof(synth_pkt_t) + (int)sizeof(synth_arena_t) + (int)sizeof(synth_bundle_abi_t) + (int)flow_contract_synth_transfer_pre_holds(10, 5, 5) + (int)sizeof(flow_ir_prog_t) + (int)sizeof(flow_ir_builder_ws_t) + (int)sizeof(flow_ir_synth_ws_t) + (int)sizeof(flow_sha256_ctx_t) + (int)sizeof(searu_mc_plan) + (int)sizeof(searu_mc_slp_plan) + (int)sizeof(searu_mc_slp_ws) + (int)sizeof(flow_arena_spec_t) + (int)sizeof(flow_bundle_spec_t) + (int)sizeof(flow_contract_spec_t) + (int)sizeof(flow_ir_asm_ctx_t) + (int)sizeof(flow_wire_rec4_t) + (int)sizeof(flow_gram_res_t) + (int)flow_lat4_flip(1U) + (int)flow_z4_cycle3(1U, 2U, 3U); }\n' | \
@@ -506,10 +515,12 @@ install: $(ALL_DEPS)
 	install -m 644 $(CORE_DIR)/flow.h $(DESTDIR)$(PREFIX)/include/flow/core/flow.h
 	install -m 644 $(CORE_DIR)/flow_cholesky_sdd.h $(DESTDIR)$(PREFIX)/include/flow/core/flow_cholesky_sdd.h
 	install -m 644 $(CORE_DIR)/flow_schema_rt.h $(DESTDIR)$(PREFIX)/include/flow/core/flow_schema_rt.h
+	install -m 644 $(CORE_DIR)/flow_arena_common.h $(DESTDIR)$(PREFIX)/include/flow/core/flow_arena_common.h
 	install -m 644 $(CORE_DIR)/searu.h $(DESTDIR)$(PREFIX)/include/flow/core/searu.h
 	install -m 644 $(SDK_DIR)/flow_ir_wire.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_ir_wire.h
 	install -m 644 $(SDK_DIR)/flow_wire_pack.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_wire_pack.h
 	install -m 644 $(SDK_DIR)/flow_data_envelope.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_data_envelope.h
+	install -m 644 $(SDK_DIR)/flow_domain_cli.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_domain_cli.h
 	install -m 644 $(SDK_DIR)/flow_ir.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_ir.h
 	install -m 644 $(SDK_DIR)/flow_ir_builder.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_ir_builder.h
 	install -m 644 $(SDK_DIR)/flow_ir_io.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_ir_io.h
