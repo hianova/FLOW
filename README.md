@@ -23,7 +23,7 @@ tests/*.fspec, *.fasm  ──► sdk/flow_cli.c (Pure-C17 freestanding toolchain
                                      └─ Paar causal XOR-SLP optimizer (`searu_mc_optimize_xor_slp`)
 
 core/   Freestanding 64B GPR arithmetic + SEARU optimizers (no libc/malloc/SIMD)
-theory/ Optional Lean 4 formalization & HoTT / constructive QFT bundles (opt-in)
+sdk/    C17/WGSL/SMT2/Lean ABI/IR/Wire SDK + `Flow.SboxCertBundle`
 ```
 
 ## Build & Verification
@@ -39,8 +39,8 @@ make test LEAN=false     # Runs Gate 0-5 (Ring-0 nm/objdump, schema C17/WGSL/SMT
 
 ```sh
 make lean                # Builds build/lean/Flow.olean for downstream Lean repos
-make theory              # Checks all 0-sorryAx formal proofs in theory/
-make test-all            # Runs zero-Lean gates + Lean theory + C17/Lean SCHEMA_HASH parity
+make test-lean           # Verifies Flow core+sdk with leanchecker & 0 sorryAx audit
+make test-all            # Runs zero-Lean gates + Lean verification + C17/Lean SCHEMA_HASH parity
 ```
 
 ### Key CLI Commands (`build/flow`)

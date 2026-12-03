@@ -13,10 +13,8 @@ PREFIX ?= /usr/local
 
 CORE_DIR := core
 SDK_DIR := sdk
-THEORY_DIR := theory
 CORE_LEAN_DIR := $(CORE_DIR)/lean
 SDK_LEAN_DIR := $(SDK_DIR)/lean
-THEORY_LEAN_DIR := $(THEORY_DIR)/lean
 
 BUILD_DIR := build
 OLEAN_DIR := $(BUILD_DIR)/lean
@@ -47,17 +45,14 @@ C_SOURCES := $(CORE_DIR)/flow_opt_params.h $(CORE_DIR)/flow.h $(CORE_DIR)/flow_c
              tests/test_searu_mc_sbox.c
 
 CORE_LEAN_NAMES := Core BitAlgebra Bundle Interval FiniteSum CholeskySDD Math
-SDK_LEAN_NAMES := Emit Schema Morphism Canonical Sdk
-THEORY_LEAN_NAMES := GaugeBundle ProjectiveBundle YangMillsBundle ConstructiveQFT LatticeBootstrap ColorGaugeBundle FermionBundle GravityBundle NullConeBundle UnifiedBundle MolecularBundle SboxCertBundle Paper
+SDK_LEAN_NAMES := Emit Schema Morphism Canonical SboxCertBundle Sdk
 
 CORE_LEAN_SRCS := $(patsubst %,$(CORE_LEAN_DIR)/Flow/%.lean,$(CORE_LEAN_NAMES))
 SDK_LEAN_SRCS := $(patsubst %,$(SDK_LEAN_DIR)/Flow/%.lean,$(SDK_LEAN_NAMES))
-THEORY_LEAN_SRCS := $(patsubst %,$(THEORY_LEAN_DIR)/Flow/%.lean,$(THEORY_LEAN_NAMES))
-ALL_LEAN_SRCS := $(CORE_LEAN_SRCS) $(SDK_LEAN_SRCS) $(SDK_LEAN_DIR)/Flow.lean $(THEORY_LEAN_SRCS)
+ALL_LEAN_SRCS := $(CORE_LEAN_SRCS) $(SDK_LEAN_SRCS) $(SDK_LEAN_DIR)/Flow.lean
 
 CORE_OLEANS := $(patsubst %,$(OLEAN_DIR)/Flow/%.olean,$(CORE_LEAN_NAMES))
 SDK_OLEANS := $(patsubst %,$(OLEAN_DIR)/Flow/%.olean,$(SDK_LEAN_NAMES))
-THEORY_OLEANS := $(patsubst %,$(OLEAN_DIR)/Flow/%.olean,$(THEORY_LEAN_NAMES))
 FLOW_SUB_OLEANS := $(CORE_OLEANS) $(SDK_OLEANS)
 
 .DEFAULT_GOAL := all
@@ -66,13 +61,11 @@ ifeq ($(LEAN),true)
 ALL_DEPS += $(OLEAN_DIR)/Flow.olean
 endif
 
-.PHONY: all lean theory ring0 oracle self-opt test test-zero-lean test-lean test-all install uninstall clean
+.PHONY: all lean ring0 oracle self-opt test test-zero-lean test-lean test-all install uninstall clean
 
 all: $(ALL_DEPS)
 
 lean: $(OLEAN_DIR)/Flow.olean
-
-theory: $(OLEAN_DIR)/Flow/Paper.olean
 
 $(BUILD_DIR):
 	@mkdir -p $(BUILD_DIR)
@@ -91,18 +84,6 @@ $(OLEAN_DIR)/Flow/BitAlgebra.olean: $(CORE_LEAN_DIR)/Flow/BitAlgebra.lean $(OLEA
 $(OLEAN_DIR)/Flow/Bundle.olean: $(CORE_LEAN_DIR)/Flow/Bundle.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
 	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
 
-$(OLEAN_DIR)/Flow/GaugeBundle.olean: $(THEORY_LEAN_DIR)/Flow/GaugeBundle.lean $(OLEAN_DIR)/Flow/Core.olean $(OLEAN_DIR)/Flow/FiniteSum.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
-
-$(OLEAN_DIR)/Flow/ProjectiveBundle.olean: $(THEORY_LEAN_DIR)/Flow/ProjectiveBundle.lean $(OLEAN_DIR)/Flow/GaugeBundle.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
-
-$(OLEAN_DIR)/Flow/YangMillsBundle.olean: $(THEORY_LEAN_DIR)/Flow/YangMillsBundle.lean $(OLEAN_DIR)/Flow/ProjectiveBundle.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
-
-$(OLEAN_DIR)/Flow/ConstructiveQFT.olean: $(THEORY_LEAN_DIR)/Flow/ConstructiveQFT.lean $(OLEAN_DIR)/Flow/YangMillsBundle.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
-
 $(OLEAN_DIR)/Flow/Interval.olean: $(CORE_LEAN_DIR)/Flow/Interval.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
 	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
 
@@ -112,37 +93,8 @@ $(OLEAN_DIR)/Flow/FiniteSum.olean: $(CORE_LEAN_DIR)/Flow/FiniteSum.lean $(OLEAN_
 $(OLEAN_DIR)/Flow/CholeskySDD.olean: $(CORE_LEAN_DIR)/Flow/CholeskySDD.lean $(OLEAN_DIR)/Flow/FiniteSum.olean | $(OLEAN_DIR)/Flow
 	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
 
-$(OLEAN_DIR)/Flow/LatticeBootstrap.olean: $(THEORY_LEAN_DIR)/Flow/LatticeBootstrap.lean $(OLEAN_DIR)/Flow/ConstructiveQFT.olean $(OLEAN_DIR)/Flow/Interval.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
-
-$(OLEAN_DIR)/Flow/ColorGaugeBundle.olean: $(THEORY_LEAN_DIR)/Flow/ColorGaugeBundle.lean $(OLEAN_DIR)/Flow/YangMillsBundle.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
-
-$(OLEAN_DIR)/Flow/FermionBundle.olean: $(THEORY_LEAN_DIR)/Flow/FermionBundle.lean $(OLEAN_DIR)/Flow/ColorGaugeBundle.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
-
-$(OLEAN_DIR)/Flow/GravityBundle.olean: $(THEORY_LEAN_DIR)/Flow/GravityBundle.lean $(OLEAN_DIR)/Flow/FermionBundle.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
-
-$(OLEAN_DIR)/Flow/NullConeBundle.olean: $(THEORY_LEAN_DIR)/Flow/NullConeBundle.lean $(OLEAN_DIR)/Flow/GravityBundle.olean $(OLEAN_DIR)/Flow/ConstructiveQFT.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
-
-$(OLEAN_DIR)/Flow/UnifiedBundle.olean: $(THEORY_LEAN_DIR)/Flow/UnifiedBundle.lean $(OLEAN_DIR)/Flow/GravityBundle.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
-
-$(OLEAN_DIR)/Flow/MolecularBundle.olean: $(THEORY_LEAN_DIR)/Flow/MolecularBundle.lean $(OLEAN_DIR)/Flow/Bundle.olean $(OLEAN_DIR)/Flow/Interval.olean $(OLEAN_DIR)/Flow/ConstructiveQFT.olean $(OLEAN_DIR)/Flow/UnifiedBundle.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
-
-$(OLEAN_DIR)/Flow/SboxCertBundle.olean: $(THEORY_LEAN_DIR)/Flow/SboxCertBundle.lean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
-
 $(OLEAN_DIR)/Flow/Math.olean: $(CORE_LEAN_DIR)/Flow/Math.lean $(OLEAN_DIR)/Flow/Core.olean $(OLEAN_DIR)/Flow/BitAlgebra.olean $(OLEAN_DIR)/Flow/Bundle.olean $(OLEAN_DIR)/Flow/Interval.olean $(OLEAN_DIR)/Flow/FiniteSum.olean $(OLEAN_DIR)/Flow/CholeskySDD.olean | $(OLEAN_DIR)/Flow
 	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
-
-# --- Layer 2 (`theory/lean`): Paper Bundles Backing Symbiotic_Duality_Paper.md ---
-
-$(OLEAN_DIR)/Flow/Paper.olean: $(THEORY_LEAN_DIR)/Flow/Paper.lean $(OLEAN_DIR)/Flow/Math.olean $(THEORY_OLEANS:$(OLEAN_DIR)/Flow/Paper.olean=) | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(THEORY_LEAN_DIR) -o $@ $<
 
 # --- Layer 1 (`sdk/lean`): Engineering Emitters, 512b Schema ABI & Morphism IR ---
 
@@ -158,7 +110,10 @@ $(OLEAN_DIR)/Flow/Morphism.olean: $(SDK_LEAN_DIR)/Flow/Morphism.lean $(OLEAN_DIR
 $(OLEAN_DIR)/Flow/Canonical.olean: $(SDK_LEAN_DIR)/Flow/Canonical.lean $(OLEAN_DIR)/Flow/Morphism.olean | $(OLEAN_DIR)/Flow
 	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(SDK_LEAN_DIR) -o $@ $<
 
-$(OLEAN_DIR)/Flow/Sdk.olean: $(SDK_LEAN_DIR)/Flow/Sdk.lean $(OLEAN_DIR)/Flow/Math.olean $(OLEAN_DIR)/Flow/Emit.olean $(OLEAN_DIR)/Flow/Schema.olean $(OLEAN_DIR)/Flow/Morphism.olean $(OLEAN_DIR)/Flow/Canonical.olean | $(OLEAN_DIR)/Flow
+$(OLEAN_DIR)/Flow/SboxCertBundle.olean: $(SDK_LEAN_DIR)/Flow/SboxCertBundle.lean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(SDK_LEAN_DIR) -o $@ $<
+
+$(OLEAN_DIR)/Flow/Sdk.olean: $(SDK_LEAN_DIR)/Flow/Sdk.lean $(OLEAN_DIR)/Flow/Math.olean $(OLEAN_DIR)/Flow/Emit.olean $(OLEAN_DIR)/Flow/Schema.olean $(OLEAN_DIR)/Flow/Morphism.olean $(OLEAN_DIR)/Flow/Canonical.olean $(OLEAN_DIR)/Flow/SboxCertBundle.olean | $(OLEAN_DIR)/Flow
 	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(SDK_LEAN_DIR) -o $@ $<
 
 $(OLEAN_DIR)/Flow.olean: $(SDK_LEAN_DIR)/Flow.lean $(OLEAN_DIR)/Flow/Sdk.olean $(FLOW_SUB_OLEANS) | $(OLEAN_DIR)/Flow
@@ -454,12 +409,10 @@ test-zero-lean: all ring0 oracle
 	@echo "   ALL FLOW v$(FLOW_VERSION) ZERO-LEAN VERIFICATION GATES PASSED"
 	@echo "================================================================================"
 
-test-lean: $(OLEAN_DIR)/Flow.olean theory test-zero-lean
+test-lean: $(OLEAN_DIR)/Flow.olean test-zero-lean
 	@echo "=== [Opt-In Lean 4 Track] Layer Isolation, Atlas, Duality, leanchecker, Hash Parity ==="
-	@! grep -En 'IO\.|(:|→|->)[[:space:]]*IO\b|System\.FilePath|import Flow\.(Emit|Schema|Morphism|Canonical|Sdk|Paper|GaugeBundle|ProjectiveBundle|YangMillsBundle|ConstructiveQFT|LatticeBootstrap|ColorGaugeBundle|FermionBundle|GravityBundle|NullConeBundle|UnifiedBundle|MolecularBundle|SboxCertBundle)' $(CORE_LEAN_SRCS) || \
-		(echo "ERROR: IO, SDK, or Theory bundle import leaked into core/lean/!" >&2 && exit 1)
-	@! grep -En 'import Flow\.(Paper|GaugeBundle|ProjectiveBundle|YangMillsBundle|ConstructiveQFT|LatticeBootstrap|ColorGaugeBundle|FermionBundle|GravityBundle|NullConeBundle|UnifiedBundle|MolecularBundle|SboxCertBundle)' $(SDK_LEAN_SRCS) $(SDK_LEAN_DIR)/Flow.lean || \
-		(echo "ERROR: Theory paper bundle import leaked into sdk/lean/!" >&2 && exit 1)
+	@! grep -En 'IO\.|(:|→|->)[[:space:]]*IO\b|System\.FilePath|import Flow\.(Emit|Schema|Morphism|Canonical|SboxCertBundle|Sdk)' $(CORE_LEAN_SRCS) || \
+		(echo "ERROR: IO or SDK import leaked into core/lean/!" >&2 && exit 1)
 	@! grep -Eiq '\b(Silicon|Quantum|Spatial|Market|TAIFEX|Sky130|Euv7|Sic800v|Flexbox|BeerLambert|Bloom|Hohfeld|Hume|Bilattice|Penumbra|straddle|posLots|netPnl|roundtripFriction|bidQ16|askQ16|maxQuote|kurtosis|contrast_ducking|GuardBatch|admitGuard)\b' $(CORE_LEAN_SRCS) $(SDK_LEAN_SRCS) || \
 		(echo "ERROR: Domain-specific or domain-laundered identifier leaked into FLOW Lean core/sdk!" >&2 && exit 1)
 	@mkdir -p $(BUILD_DIR)/capsules
@@ -478,13 +431,13 @@ test-lean: $(OLEAN_DIR)/Flow.olean theory test-zero-lean
 		printf '%s\n' "$$out" | grep -q 'step=5 chart=1 x=11.0000 dt=10.0000 r0=-1.0000 mode=0x0003 epoch=5 status=0x00' && \
 		printf '%s\n' "$$out" | grep -q 'step=6 chart=1 x=1.0000 dt=10.0000 r0=2.0000 mode=0x0003 epoch=6 status=0x00'
 	@LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --run docs/SymbioticDuality.lean
-	@for m in $(patsubst %,Flow.%,$(CORE_LEAN_NAMES) $(SDK_LEAN_NAMES) $(THEORY_LEAN_NAMES)); do \
+	@for m in Flow $(patsubst %,Flow.%,$(CORE_LEAN_NAMES) $(SDK_LEAN_NAMES)); do \
 		LEAN_PATH=$(OLEAN_DIR) $(LEANCHECKER) $$m || exit 1; \
 	done
 	@awk 'index($$0,"sorry") && !index($$0,"sorryAx") {print "ERROR: sorry found in " FILENAME " at line " NR > "/dev/stderr"; bad=1} END {exit bad}' $(ALL_LEAN_SRCS)
 	@printf 'import Flow.Math\n#check @Flow.Bundle.symbiotic_duality_complete\n' | \
 		LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --stdin > /dev/null
-	@python3 -c 'import glob, re; thms=[]; files=sorted(glob.glob("$(CORE_LEAN_DIR)/Flow/*.lean")+glob.glob("$(SDK_LEAN_DIR)/Flow/*.lean")+glob.glob("$(THEORY_LEAN_DIR)/Flow/*.lean")); [ (ns:=[], [ (ns.append(m.group(1).split(".")) if (m:=re.match(r"^\s*namespace\s+(\S+)",l)) else (ns.pop() if (me:=re.match(r"^\s*end\s+(\S+)",l)) and ns and me.group(1)==".".join(ns[-1]) else (thms.append(".".join([x for xs in ns for x in xs]+[m2.group(1)])) if (m2:=re.match(r"^\s*theorem\s+(\S+)",l)) else None))) for l in open(p) ]) for p in files ]; assert len(thms) >= 50, f"Expected >=50 theorems, got {len(thms)}"; open("$(BUILD_DIR)/ir_gate/AxiomAuditFlow.lean","w").write("import Flow\nimport Flow.Paper\n" + "".join(f"#print axioms {t}\n" for t in thms)); print(f"  [AUDIT] Collected {len(thms)} modular Flow core+sdk+theory theorems for axiom verification")'
+	@python3 -c 'import glob, re; thms=[]; files=sorted(glob.glob("$(CORE_LEAN_DIR)/Flow/*.lean")+glob.glob("$(SDK_LEAN_DIR)/Flow/*.lean")); [ (ns:=[], [ (ns.append(m.group(1).split(".")) if (m:=re.match(r"^\s*namespace\s+(\S+)",l)) else (ns.pop() if (me:=re.match(r"^\s*end\s+(\S+)",l)) and ns and me.group(1)==".".join(ns[-1]) else (thms.append(".".join([x for xs in ns for x in xs]+[m2.group(1)])) if (m2:=re.match(r"^\s*theorem\s+(\S+)",l)) else None))) for l in open(p) ]) for p in files ]; assert len(thms) >= 50, f"Expected >=50 theorems, got {len(thms)}"; open("$(BUILD_DIR)/ir_gate/AxiomAuditFlow.lean","w").write("import Flow\n" + "".join(f"#print axioms {t}\n" for t in thms)); print(f"  [AUDIT] Collected {len(thms)} modular Flow core+sdk theorems for axiom verification")'
 	@ax_f="$$(LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true $(BUILD_DIR)/ir_gate/AxiomAuditFlow.lean)" && \
 		! printf '%s\n' "$$ax_f" | grep -q 'sorryAx' || (echo "ERROR: sorryAx detected in Flow modules!" >&2 && exit 1)
 	@mkdir -p $(BUILD_DIR)/ir_gate_lean
@@ -497,7 +450,7 @@ test-lean: $(OLEAN_DIR)/Flow.olean theory test-zero-lean
 		if [ "$$h_c2" != "$$h_l2" ]; then echo "SPEC HASH MISMATCH: C=$$h_c2 Lean=$$h_l2" >&2; exit 1; fi
 	@LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true $(BUILD_DIR)/ir_gate/SynthArenaCert.lean
 	@echo "================================================================================"
-	@echo "   ALL FLOW v$(FLOW_VERSION) (CORE + SDK + THEORY + LEAN PARITY) GATES PASSED"
+	@echo "   ALL FLOW v$(FLOW_VERSION) (CORE + SDK + LEAN PARITY) GATES PASSED"
 	@echo "================================================================================"
 
 test-all: test-lean
