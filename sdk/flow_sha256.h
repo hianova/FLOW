@@ -171,6 +171,59 @@ static inline void flow_sha256_bytes_hex(const void *data, size_t len, char hex_
     flow_sha256_digest_to_hex(digest, hex_out);
 }
 
+static inline void flow_hmac_sha256_bytes(
+    const void *key, size_t key_len, const void *data, size_t data_len, uint8_t digest[32]) {
+    if (!digest) {
+        return;
+    }
+    uint8_t kbuf[64];
+    for (size_t i = 0U; i < 64U; ++i) {
+        kbuf[i] = 0U;
+    }
+    if (key != NULL && key_len > 64U) {
+        flow_sha256_ctx_t kctx;
+        flow_sha256_init(&kctx);
+        flow_sha256_update(&kctx, key, key_len);
+        flow_sha256_final(&kctx, kbuf);
+    } else if (key != NULL) {
+        const uint8_t *kp = (const uint8_t *)key;
+        for (size_t i = 0U; i < key_len; ++i) {
+            kbuf[i] = kp[i];
+        }
+    }
+
+    uint8_t pad[64];
+    uint8_t inner[32];
+    for (size_t i = 0U; i < 64U; ++i) {
+        pad[i] = (uint8_t)(kbuf[i] ^ 0x36U);
+    }
+    flow_sha256_ctx_t ctx;
+    flow_sha256_init(&ctx);
+    flow_sha256_update(&ctx, pad, 64U);
+    if (data != NULL && data_len > 0U) {
+        flow_sha256_update(&ctx, data, data_len);
+    }
+    flow_sha256_final(&ctx, inner);
+
+    for (size_t i = 0U; i < 64U; ++i) {
+        pad[i] = (uint8_t)(kbuf[i] ^ 0x5cU);
+    }
+    flow_sha256_init(&ctx);
+    flow_sha256_update(&ctx, pad, 64U);
+    flow_sha256_update(&ctx, inner, 32U);
+    flow_sha256_final(&ctx, digest);
+}
+
+static inline void flow_hmac_sha256_hex(
+    const void *key, size_t key_len, const void *data, size_t data_len, char hex_out[65]) {
+    if (!hex_out) {
+        return;
+    }
+    uint8_t digest[32];
+    flow_hmac_sha256_bytes(key, key_len, data, data_len, digest);
+    flow_sha256_digest_to_hex(digest, hex_out);
+}
+
 #ifdef __cplusplus
 }
 #endif
