@@ -20,7 +20,7 @@ This document defines the **minimal, zero-bloat upstream patch** distilled from 
 | **`FLOW`** | `sdk/flow_schema.h` | Add `FLOW_SCHEMA_KIND_CONTRACT` (`kind = 3`), `flow_contract_mode_t`, `flow_contract_pred_t`, `flow_contract_spec_t`, plus single-pass `contract` / `var` / `pre` / `post` / `inv` / `frame` parser validating `ub_guard => mode >= ENFORCE`. |
 | **`FLOW`** | `sdk/flow_schema_emit.h` | Add `flow_schema_emit_contract_c17` (emits `*_CONTRACT_HASH` + `_Static_assert` mode lock + static/trapped inline guard) and `flow_schema_emit_contract_smt2` (emits 3-check `QF_LIA` anti-vacuity + invariant obligation). |
 | **`FLOW`** | `sdk/flow_cli.c` | Route `FLOW_SCHEMA_KIND_CONTRACT` cleanly inside existing `flow schema check` and `flow schema emit <c17|smt2>`. |
-| **`Auditor`** | `src/flow_audit.rs` | Extend `FLOW-SCHEMA-SSOT` to recognize `FLOW_SCHEMA_KIND_CONTRACT` outputs, verify Z3 3-check `sat sat unsat` verdict, and assert C17 `CONTRACT_HASH` parity across translation units. |
+| **`Auditor`** | `csrc/aud_flow_hott.c` | Extend `FLOW-SCHEMA-SSOT` to recognize `FLOW_SCHEMA_KIND_CONTRACT` outputs, verify Z3 3-check `sat sat unsat` verdict, and assert C17 `CONTRACT_HASH` parity across translation units. |
 
 ---
 
