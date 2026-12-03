@@ -745,7 +745,7 @@ int main(void) {
         bool has_rt_inc = false;
         bool has_loop = false;
         bool has_inline_align = false;
-        const char *needle_rt = "#include \"flow_schema_rt.h\"";
+        const char *needle_rt = "#include \"flow_arena_common.h\"";
         const char *needle_loop = "for (size_t k = 0U;";
         const char *needle_align = "#ifndef FLOW_SCHEMA_ALIGN64";
         size_t len_rt = flow_schema__cstrlen(needle_rt);

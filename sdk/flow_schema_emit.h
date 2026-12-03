@@ -372,9 +372,8 @@ static inline void flow_schema__emit_layout_c17(flow_schema_writer_t *w,
     flow_schema__puts(w, l->name);
     flow_schema__puts(w, "_pack(flow_cell out_cell, const ");
     flow_schema__puts(w, l->c_type_name);
-    flow_schema__puts(w,
-                      " *in) {\n  for (size_t i = 0U; i < 8U; ++i) { out_cell[i] = UINT64_C(0); }\n"
-                      "  if (!in) { return; }\n");
+    flow_schema__puts(w, " *in) {\n  flow_arena_cell_zero(out_cell);\n"
+                         "  if (!in) { return; }\n");
     for (uint32_t i = 0U; i < l->field_count; i++) {
         const flow_bit_slice_field_t *f = &l->fields[i];
         if (f->ty == FLOW_SCALAR_U8 && f->count >= 8U) {
@@ -421,29 +420,13 @@ static inline void flow_schema__emit_layout_c17(flow_schema_writer_t *w,
     }
     flow_schema__puts(w, "}\n\n");
 
-    flow_schema__puts(w, "static inline void ");
+    flow_schema__puts(w, "FLOW_ARENA_DEFINE_BYTES_WRAPPERS(");
     flow_schema__puts(w, arena->c_prefix);
     flow_schema__putc(w, '_');
     flow_schema__puts(w, l->name);
-    flow_schema__puts(w, "_pack_bytes(uint8_t out_bytes[64], const ");
+    flow_schema__puts(w, ", ");
     flow_schema__puts(w, l->c_type_name);
-    flow_schema__puts(w, " *in) {\n  flow_cell tmp;\n  ");
-    flow_schema__puts(w, arena->c_prefix);
-    flow_schema__putc(w, '_');
-    flow_schema__puts(w, l->name);
-    flow_schema__puts(w, "_pack(tmp, in);\n  flow_cell_to_bytes(tmp, out_bytes);\n}\n\n");
-
-    flow_schema__puts(w, "static inline void ");
-    flow_schema__puts(w, arena->c_prefix);
-    flow_schema__putc(w, '_');
-    flow_schema__puts(w, l->name);
-    flow_schema__puts(w, "_unpack_bytes(const uint8_t raw[64], ");
-    flow_schema__puts(w, l->c_type_name);
-    flow_schema__puts(w, " *out) {\n  flow_cell tmp;\n  flow_cell_from_bytes(tmp, raw);\n  ");
-    flow_schema__puts(w, arena->c_prefix);
-    flow_schema__putc(w, '_');
-    flow_schema__puts(w, l->name);
-    flow_schema__puts(w, "_unpack(tmp, out);\n}\n\n");
+    flow_schema__puts(w, ")\n\n");
 }
 
 static inline flow_schema_err_t flow_schema_emit_arena_c17(const flow_arena_spec_t *arena,
@@ -461,9 +444,7 @@ static inline flow_schema_err_t flow_schema_emit_arena_c17(const flow_arena_spec
     flow_schema__puts(&w, arena->header_guard);
     flow_schema__puts(&w, "\n#define ");
     flow_schema__puts(&w, arena->header_guard);
-    flow_schema__puts(&w, "\n\n#include \"flow.h\"\n#include \"flow_schema_rt.h\"\n"
-                          "#include <limits.h>\n#include <stdbool.h>\n"
-                          "#include <stddef.h>\n#include <stdint.h>\n\n"
+    flow_schema__puts(&w, "\n\n#include \"flow_arena_common.h\"\n\n"
                           "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
 
     flow_schema__puts(&w, "#define ");

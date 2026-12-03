@@ -32,6 +32,12 @@ extern "C" {
 #define FLOW_DATA_ENV_VERSION   UINT16_C(1)
 #define FLOW_DATA_ENV_HDR_BYTES 40U
 
+#ifdef __cplusplus
+#define FLOW_DATA_STATIC_ASSERT(cond, msg) static_assert((cond), msg)
+#else
+#define FLOW_DATA_STATIC_ASSERT(cond, msg) _Static_assert((cond), msg)
+#endif
+
 typedef struct __attribute__((packed)) {
     uint32_t magic;
     uint16_t version;
@@ -44,11 +50,7 @@ typedef struct __attribute__((packed)) {
     uint32_t crc32;
 } flow_data_env_hdr_t;
 
-#ifdef __cplusplus
-static_assert(sizeof(flow_data_env_hdr_t) == 40U, "flow_data_env_hdr_t must be 40 bytes");
-#else
-_Static_assert(sizeof(flow_data_env_hdr_t) == 40U, "flow_data_env_hdr_t must be 40 bytes");
-#endif
+FLOW_DATA_STATIC_ASSERT(sizeof(flow_data_env_hdr_t) == 40U, "flow_data_env_hdr_t must be 40 bytes");
 
 static inline uint32_t flow_data_env_crc32(const uint8_t *buf, size_t len) {
     if (len == 0U || !buf) {
