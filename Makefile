@@ -47,7 +47,7 @@ C_SOURCES := $(CORE_DIR)/flow_opt_params.h $(CORE_DIR)/flow.h $(CORE_DIR)/flow_c
              $(SDK_DIR)/flow_cli.c tests/ir_schema_gate.c tests/zero_lean_gate_gen.c \
              tests/test_searu_mc_sbox.c
 
-CORE_LEAN_NAMES := Core BitAlgebra Bundle Interval FiniteSum CholeskySDD Math
+CORE_LEAN_NAMES := Core BitAlgebra Bundle Interval FiniteSum CholeskySDD ParityCAR Math
 SDK_LEAN_NAMES := Emit Schema Morphism Canonical SboxCertBundle Sdk
 
 CORE_LEAN_SRCS := $(patsubst %,$(CORE_LEAN_DIR)/Flow/%.lean,$(CORE_LEAN_NAMES))
@@ -96,7 +96,10 @@ $(OLEAN_DIR)/Flow/FiniteSum.olean: $(CORE_LEAN_DIR)/Flow/FiniteSum.lean $(OLEAN_
 $(OLEAN_DIR)/Flow/CholeskySDD.olean: $(CORE_LEAN_DIR)/Flow/CholeskySDD.lean $(OLEAN_DIR)/Flow/FiniteSum.olean | $(OLEAN_DIR)/Flow
 	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
 
-$(OLEAN_DIR)/Flow/Math.olean: $(CORE_LEAN_DIR)/Flow/Math.lean $(OLEAN_DIR)/Flow/Core.olean $(OLEAN_DIR)/Flow/BitAlgebra.olean $(OLEAN_DIR)/Flow/Bundle.olean $(OLEAN_DIR)/Flow/Interval.olean $(OLEAN_DIR)/Flow/FiniteSum.olean $(OLEAN_DIR)/Flow/CholeskySDD.olean | $(OLEAN_DIR)/Flow
+$(OLEAN_DIR)/Flow/ParityCAR.olean: $(CORE_LEAN_DIR)/Flow/ParityCAR.lean | $(OLEAN_DIR)/Flow
+	$(LEAN_BIN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
+
+$(OLEAN_DIR)/Flow/Math.olean: $(CORE_LEAN_DIR)/Flow/Math.lean $(OLEAN_DIR)/Flow/Core.olean $(OLEAN_DIR)/Flow/BitAlgebra.olean $(OLEAN_DIR)/Flow/Bundle.olean $(OLEAN_DIR)/Flow/Interval.olean $(OLEAN_DIR)/Flow/FiniteSum.olean $(OLEAN_DIR)/Flow/CholeskySDD.olean $(OLEAN_DIR)/Flow/ParityCAR.olean | $(OLEAN_DIR)/Flow
 	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
 
 # --- Layer 1 (`sdk/lean`): Engineering Emitters, 512b Schema ABI & Morphism IR ---

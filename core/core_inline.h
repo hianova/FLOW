@@ -900,6 +900,99 @@ static inline bool core_inline_snf_i64(const core_mat_i64_t *mat, core_snf_resul
     return true;
 }
 
+/* ----------------------------------------------------------------------------
+ * Bounded Quotient DAG Kahn Topological Sort (Zero Alloc, Pure-GPR)
+ * ---------------------------------------------------------------------------- */
+
+#define CORE_DAG_TOPO_MAX_NODES UINT32_C(256)
+
+typedef struct {
+    uint16_t src;
+    uint16_t dst;
+    uint8_t kind;
+    uint8_t active;
+} core_work_edge_t;
+
+static inline bool core_inline_dag_topo_sort(uint32_t n_nodes, const uint8_t *active_node,
+                                             uint32_t n_edges, const core_work_edge_t *edges,
+                                             uint16_t *topo_out, uint32_t *out_active_cnt) {
+    if (active_node == NULL || topo_out == NULL || out_active_cnt == NULL ||
+        n_nodes > CORE_DAG_TOPO_MAX_NODES) {
+        return false;
+    }
+    if (n_edges > UINT32_C(0) && edges == NULL) {
+        return false;
+    }
+
+    uint16_t indeg[CORE_DAG_TOPO_MAX_NODES];
+    uint8_t visited[CORE_DAG_TOPO_MAX_NODES];
+    uint32_t active_total = UINT32_C(0);
+
+    for (uint32_t i = UINT32_C(0); i < n_nodes; ++i) {
+        indeg[i] = UINT16_C(0);
+        visited[i] = UINT8_C(0);
+        if (active_node[i] != UINT8_C(0)) {
+            active_total++;
+        }
+    }
+
+    for (uint32_t e = UINT32_C(0); e < n_edges; ++e) {
+        if (edges[e].active == UINT8_C(0)) {
+            continue;
+        }
+        uint32_t s = (uint32_t)edges[e].src;
+        uint32_t d = (uint32_t)edges[e].dst;
+        if (s >= n_nodes || d >= n_nodes || s == d) {
+            return false;
+        }
+        if (active_node[s] == UINT8_C(0) || active_node[d] == UINT8_C(0)) {
+            return false;
+        }
+        indeg[d]++;
+    }
+
+    uint32_t count = UINT32_C(0);
+    while (count < active_total) {
+        bool progressed = false;
+        for (uint32_t i = UINT32_C(0); i < n_nodes; ++i) {
+            if (active_node[i] != UINT8_C(0) && visited[i] == UINT8_C(0) &&
+                indeg[i] == UINT16_C(0)) {
+                visited[i] = UINT8_C(1);
+                topo_out[count++] = (uint16_t)i;
+                for (uint32_t e = UINT32_C(0); e < n_edges; ++e) {
+                    if (edges[e].active != UINT8_C(0) && (uint32_t)edges[e].src == i) {
+                        uint32_t d = (uint32_t)edges[e].dst;
+                        if (indeg[d] > UINT16_C(0)) {
+                            indeg[d]--;
+                        }
+                    }
+                }
+                progressed = true;
+                break;
+            }
+        }
+        if (!progressed) {
+            return false;
+        }
+    }
+    *out_active_cnt = count;
+    return true;
+}
+
+static inline bool core_inline_dag_has_edge(uint32_t n_edges, const core_work_edge_t *edges,
+                                            uint16_t src, uint16_t dst, uint8_t kind) {
+    if (edges == NULL) {
+        return false;
+    }
+    for (uint32_t e = UINT32_C(0); e < n_edges; ++e) {
+        if (edges[e].active != UINT8_C(0) && edges[e].src == src && edges[e].dst == dst &&
+            edges[e].kind == kind) {
+            return true;
+        }
+    }
+    return false;
+}
+
 #ifdef __cplusplus
 }
 #endif

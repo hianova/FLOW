@@ -53,17 +53,30 @@ def resolve_llvm_cc() -> str:
     return cc
 
 
+def coerce_mutants(mutants: Sequence[FlowMutant | dict[str, str] | Sequence[str]]) -> list[FlowMutant]:
+    out: list[FlowMutant] = []
+    for item in mutants:
+        if isinstance(item, FlowMutant):
+            out.append(item)
+        elif isinstance(item, dict):
+            out.append(FlowMutant(**item))
+        else:
+            out.append(FlowMutant(*item))
+    return out
+
+
 def validate_mutants(
-    mutants: Sequence[FlowMutant],
+    mutants: Sequence[FlowMutant | dict[str, str] | Sequence[str]],
     *,
     expected_total: int | None = None,
     expected_per_category: int | None = None,
 ) -> dict[str, int]:
+    norm = coerce_mutants(mutants)
     cat_counts: dict[str, int] = {}
-    for m in mutants:
+    for m in norm:
         cat_counts[m.category] = cat_counts.get(m.category, 0) + 1
-    if expected_total is not None and len(mutants) != expected_total:
-        raise AssertionError(f"Expected {expected_total} mutants, got {len(mutants)}")
+    if expected_total is not None and len(norm) != expected_total:
+        raise AssertionError(f"Expected {expected_total} mutants, got {len(norm)}")
     if expected_per_category is not None:
         bad = {k: v for k, v in cat_counts.items() if v != expected_per_category}
         if bad:
@@ -557,7 +570,7 @@ def filter_mutants(
 
 def run_domain_sabotage_main(
     domain: str,
-    mutants: Sequence[FlowMutant],
+    mutants: Sequence[FlowMutant | dict[str, str] | Sequence[str]],
     *,
     repo_root: Path | None = None,
     caller_file: str | Path | None = None,
@@ -580,14 +593,15 @@ def run_domain_sabotage_main(
             raise ValueError("Either repo_root or caller_file must be provided")
         repo_root = Path(caller_file).resolve().parents[1]
 
+    norm_mutants = coerce_mutants(mutants)
     validate_mutants(
-        mutants,
+        norm_mutants,
         expected_total=expected_total,
         expected_per_category=expected_per_category,
     )
 
     args = build_sabotage_arg_parser(domain).parse_args(argv)
-    selected = filter_mutants(mutants, category=args.category, name_filter=args.name_filter)
+    selected = filter_mutants(norm_mutants, category=args.category, name_filter=args.name_filter)
     if args.list:
         for m in selected:
             loc = f" [{m.relpath}]" if m.relpath else ""
@@ -633,3 +647,28 @@ def run_domain_sabotage_main(
         timeout=eff_timeout,
         jobs=args.jobs,
     )
+
+
+def run_sabotage_spec_file(spec_path: Path, argv: Sequence[str] | None = None) -> int:
+    if spec_path.suffix == ".json":
+        import json
+
+        data = json.loads(spec_path.read_text(encoding="utf-8"))
+        cfg = dict(data.get("config", data))
+        muts = data["mutants"] if "mutants" in data else cfg.pop("mutants")
+        cfg.pop("mutants", None)
+    else:
+        import runpy
+
+        ns = runpy.run_path(str(spec_path.resolve()), run_name="_sabotage_spec")
+        cfg = dict(ns["SABOTAGE_CFG"])
+        muts = ns["MUTANTS"] if "MUTANTS" in ns else ns[cfg.pop("mutants_attr", "MUTANTS")]
+    domain = cfg.pop("domain")
+    return run_domain_sabotage_main(domain, muts, caller_file=spec_path, argv=argv, **cfg)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        print("usage: flow_sabotage_runner.py <spec_script.py> [runner_args...]", file=sys.stderr)
+        raise SystemExit(2 if len(sys.argv) < 2 else 0)
+    raise SystemExit(run_sabotage_spec_file(Path(sys.argv[1]), sys.argv[2:]))

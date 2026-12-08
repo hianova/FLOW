@@ -273,7 +273,7 @@ theorem sumFin_single_hit {N : Nat} (idx : Fin N) (v : Int) :
   rw [sumPrefix_single_hit idx v N (Nat.le_refl N)]
   simp [idx.isLt]
 
-private theorem sumPrefix_swap_gen {A B : Nat} (g : Fin A → Fin B → Int) (ka kb : Nat) :
+theorem sumPrefix_swap_gen {A B : Nat} (g : Fin A → Fin B → Int) (ka kb : Nat) :
     sumPrefix (fun a => sumPrefix (fun b => g a b) kb) ka =
       sumPrefix (fun b => sumPrefix (fun a => g a b) ka) kb := by
   induction ka with
@@ -299,6 +299,78 @@ theorem sumFin_swap {m n : Nat} (f : Fin m → Fin n → Int) :
     sumFin m (fun i => sumFin n (fun j => f i j)) =
       sumFin n (fun j => sumFin m (fun i => f i j)) :=
   sumPrefix_swap_gen f m n
+
+theorem sumFin_swap_gen (A B : Nat) (g : Fin A → Fin B → Int) :
+    sumFin A (fun a => sumFin B (fun b => g a b)) =
+      sumFin B (fun b => sumFin A (fun a => g a b)) :=
+  sumPrefix_swap_gen g A B
+
+private theorem sumFin_bilinear_sq (N : Nat) (a x y : Fin N → Int) (A B : Int) :
+    sumFin N (fun k => a k * ((A * x k + B * y k) * (A * x k + B * y k))) =
+      A * A * sumFin N (fun k => a k * (x k * x k)) +
+      2 * A * B * sumFin N (fun k => a k * (x k * y k)) +
+      B * B * sumFin N (fun k => a k * (y k * y k)) := by
+  have hfn :
+      (fun k => a k * ((A * x k + B * y k) * (A * x k + B * y k))) =
+      (fun k => (A * A * (a k * (x k * x k)) + 2 * A * B * (a k * (x k * y k))) +
+        B * B * (a k * (y k * y k))) := by
+    funext k
+    grind
+  rw [hfn, sumFin_add, sumFin_add, sumFin_mul_left, sumFin_mul_left, sumFin_mul_left]
+
+/-- Exact weighted Cauchy-Schwarz inequality over `Fin N` for arbitrary nonnegative weights `a k >= 0`. -/
+theorem weighted_cauchy_schwarz {N : Nat} (a x y : Fin N → Int) (ha : ∀ k, 0 ≤ a k) :
+    sumFin N (fun k => a k * (x k * y k)) * sumFin N (fun k => a k * (x k * y k)) ≤
+      sumFin N (fun k => a k * (x k * x k)) * sumFin N (fun k => a k * (y k * y k)) := by
+  let Sxx := sumFin N (fun k => a k * (x k * x k))
+  let Sxy := sumFin N (fun k => a k * (x k * y k))
+  let Syy := sumFin N (fun k => a k * (y k * y k))
+  have hQuad : ∀ A B : Int, 0 ≤ A * A * Sxx + 2 * A * B * Sxy + B * B * Syy := by
+    intro A B
+    rw [← sumFin_bilinear_sq N a x y A B]
+    exact sumFin_nonneg N _ fun k => Int.mul_nonneg (ha k) (int_sq_nonneg _)
+  have hXX : 0 ≤ Sxx := sumFin_nonneg N _ fun k => Int.mul_nonneg (ha k) (int_sq_nonneg (x k))
+  have hYY : 0 ≤ Syy := sumFin_nonneg N _ fun k => Int.mul_nonneg (ha k) (int_sq_nonneg (y k))
+  by_cases hY0 : Syy = 0
+  · have hXY0 : Sxy = 0 := by
+      by_cases hNe : Sxy = 0
+      · exact hNe
+      · by_cases hPos : 0 < Sxy
+        · have hNeg := hQuad 1 (-(Sxx + 1))
+          have hPosTail : 0 ≤ (Sxx + 1) * (Sxy - 1) :=
+            Int.mul_nonneg (by omega) (by omega)
+          have hExp :
+              1 * 1 * Sxx + 2 * 1 * (-(Sxx + 1)) * Sxy + (-(Sxx + 1)) * (-(Sxx + 1)) * Syy =
+              1 * 1 * Sxx + (-2 * (Sxx + 1) - 2 * ((Sxx + 1) * (Sxy - 1))) +
+                (-(Sxx + 1)) * (-(Sxx + 1)) * Syy := by
+            grind
+          rw [hExp, hY0] at hNeg
+          omega
+        · have hNeg := hQuad 1 (Sxx + 1)
+          have hPosTail : 0 ≤ (Sxx + 1) * (-Sxy - 1) :=
+            Int.mul_nonneg (by omega) (by omega)
+          have hExp :
+              1 * 1 * Sxx + 2 * 1 * (Sxx + 1) * Sxy + (Sxx + 1) * (Sxx + 1) * Syy =
+              1 * 1 * Sxx + (-2 * (Sxx + 1) - 2 * ((Sxx + 1) * (-Sxy - 1))) +
+                (Sxx + 1) * (Sxx + 1) * Syy := by
+            grind
+          rw [hExp, hY0] at hNeg
+          omega
+    change Sxy * Sxy ≤ Sxx * Syy
+    rw [hY0, hXY0]
+    simp
+  · have hYPos : 0 < Syy := by omega
+    have hD := hQuad Syy (-Sxy)
+    have hFactor :
+        Syy * Syy * Sxx + 2 * Syy * (-Sxy) * Sxy + (-Sxy) * (-Sxy) * Syy =
+        Syy * (Sxx * Syy - Sxy * Sxy) := by
+      grind
+    rw [hFactor] at hD
+    by_cases hLt : Sxx * Syy - Sxy * Sxy < 0
+    · have hNeg := Int.mul_neg_of_pos_of_neg hYPos hLt
+      omega
+    · change Sxy * Sxy ≤ Sxx * Syy
+      omega
 
 private theorem sumPrefix_init_eq (a b : Nat) (f : Fin (a + b) → Int) :
     ∀ k : Nat, k ≤ a →

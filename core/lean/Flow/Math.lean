@@ -15,3 +15,4 @@ import Flow.Bundle
 import Flow.Interval
 import Flow.FiniteSum
 import Flow.CholeskySDD
+import Flow.ParityCAR
