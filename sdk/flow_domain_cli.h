@@ -129,12 +129,18 @@ static inline uint8_t *flow_cli__read_fp_bytes(FILE *fp, size_t max_bytes, size_
     if (buf == NULL) {
         return NULL;
     }
-    size_t read_total = 0U;
-    for (uint32_t attempt = 0U; read_total < len && attempt < FLOW_CLI_IO_MAX_RETRIES; ++attempt) {
+    size_t rem = len;
+    uint8_t *dst = buf;
+    for (uint32_t attempt = 0U; rem > 0U && attempt < FLOW_CLI_IO_MAX_RETRIES; ++attempt) {
         errno = 0;
-        size_t chunk = fread(buf + read_total, 1U, len - read_total, fp);
-        read_total += chunk;
-        if (read_total == len) {
+        size_t chunk = fread(dst, 1U, rem, fp);
+        if (chunk > rem) {
+            free(buf);
+            return NULL;
+        }
+        dst += chunk;
+        rem -= chunk;
+        if (rem == 0U) {
             break;
         }
         if (errno != EINTR && errno != EAGAIN) {
@@ -142,7 +148,7 @@ static inline uint8_t *flow_cli__read_fp_bytes(FILE *fp, size_t max_bytes, size_
         }
         clearerr(fp);
     }
-    if (read_total != len) {
+    if (rem != 0U) {
         free(buf);
         return NULL;
     }
@@ -154,12 +160,17 @@ static inline bool flow_cli__fwrite_all_bounded(FILE *fp, const uint8_t *buf, si
     if (fp == NULL || (len > 0U && buf == NULL)) {
         return false;
     }
-    size_t written = 0U;
-    for (uint32_t attempt = 0U; written < len && attempt < FLOW_CLI_IO_MAX_RETRIES; ++attempt) {
+    size_t rem = len;
+    const uint8_t *src = buf;
+    for (uint32_t attempt = 0U; rem > 0U && attempt < FLOW_CLI_IO_MAX_RETRIES; ++attempt) {
         errno = 0;
-        size_t chunk = fwrite(buf + written, 1U, len - written, fp);
-        written += chunk;
-        if (written == len) {
+        size_t chunk = fwrite(src, 1U, rem, fp);
+        if (chunk > rem) {
+            return false;
+        }
+        src += chunk;
+        rem -= chunk;
+        if (rem == 0U) {
             break;
         }
         if (errno != EINTR && errno != EAGAIN) {
@@ -167,7 +178,7 @@ static inline bool flow_cli__fwrite_all_bounded(FILE *fp, const uint8_t *buf, si
         }
         clearerr(fp);
     }
-    if (written != len) {
+    if (rem != 0U) {
         return false;
     }
     for (uint32_t attempt = 0U; attempt < FLOW_CLI_IO_MAX_RETRIES; ++attempt) {
