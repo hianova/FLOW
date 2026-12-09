@@ -993,6 +993,43 @@ static inline bool core_inline_dag_has_edge(uint32_t n_edges, const core_work_ed
     return false;
 }
 
+/* ----------------------------------------------------------------------------
+ * SSOT Gate Primitives: 4-Margin Min, FNV-1a 32-Bit & Verdict Gate (0/1/2)
+ * ---------------------------------------------------------------------------- */
+
+static inline int64_t core_inline_min4_i64(int64_t a, int64_t b, int64_t c, int64_t d) {
+    int64_t ab = (a <= b) ? a : b;
+    int64_t cd = (c <= d) ? c : d;
+    return (ab <= cd) ? ab : cd;
+}
+
+static inline uint32_t core_inline_fnv1a_32(const uint8_t *buf, size_t len) {
+    if (buf == NULL) {
+        return UINT32_C(0);
+    }
+    uint32_t h = UINT32_C(0x811C9DC5);
+    for (size_t i = 0U; i < len; ++i) {
+        h ^= (uint32_t)buf[i];
+        h *= UINT32_C(0x01000193);
+    }
+    return h;
+}
+
+/* Returns 0=PASS, 1=WARN, 2=VETO */
+static inline uint8_t core_inline_verdict_gate_u8(int64_t m_star, uint32_t breach_norm,
+                                                  int64_t deficit, uint32_t cascade_hops,
+                                                  uint32_t veto_hops, uint32_t warn_hops,
+                                                  int64_t warn_m_star_bps) {
+    if (m_star < INT64_C(0) || breach_norm != UINT32_C(0) || deficit > INT64_C(0) ||
+        cascade_hops >= veto_hops) {
+        return UINT8_C(2);
+    }
+    if (m_star < warn_m_star_bps || cascade_hops >= warn_hops) {
+        return UINT8_C(1);
+    }
+    return UINT8_C(0);
+}
+
 #ifdef __cplusplus
 }
 #endif
