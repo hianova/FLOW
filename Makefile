@@ -447,9 +447,9 @@ test-zero-lean: all ring0 oracle
 	fi
 	@printf '#include "flow.h"\n#include "flow_cholesky_sdd.h"\n#include "flow_schema_rt.h"\n#include "flow_arena_common.h"\n#include "searu.h"\n#include "core_ring0.h"\n#include "core_inline.h"\nint core_cpp20_probe(void) { flow_cell c; flow_arena_cell_zero(c); return (int)sizeof(flow_cell) + (int)sizeof(flow_arena_cert_cell_t) + (int)sizeof(searu_result) + (int)flow_schema__u16_to_i16(1U) + (int)core_inline_b4_neg(CORE_B4_T) + (int)sizeof(core_wal_ledger_t); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_core_probe.o
-	@printf '#include "flow_domain_cli.h"\nint cli_c17_probe(void);\nint cli_c17_probe(void) { int64_t v = 0; return flow_cli_parse_i64("42", &v) ? (int)v : -1; }\n' | \
+	@printf '#include "flow_domain_cli.h"\nint cli_c17_probe(void);\nint cli_c17_probe(void) { int64_t v = 0; uint8_t b[2] = {0x0AU, 0xFFU}; char hex[5]; flow_cli_format_hex(b, 2U, hex); (void)flow_cli_write_file_bytes("", b, 0U); (void)flow_cli_write_file_atomic_backup("", b, 0U, NULL); (void)flow_cli_restore_file_backup("", ""); return (flow_cli_parse_i64("42", &v) && hex[0] == '\''0'\'') ? (int)v : -1; }\n' | \
 		$(CC) $(CFLAGS) -Wconversion -iquote $(SDK_DIR) -x c -c - -o $(BUILD_DIR)/ir_gate/c_domain_cli_probe.o
-	@printf '#include "flow_domain_cli.h"\nint cli_cpp20_probe(void) { int64_t v = 0; return flow_cli_parse_i64("42", &v) ? (int)v : -1; }\n' | \
+	@printf '#include "flow_domain_cli.h"\nint cli_cpp20_probe(void) { int64_t v = 0; uint8_t b[2] = {0x0AU, 0xFFU}; char hex[5]; flow_cli_format_hex(b, 2U, hex); (void)flow_cli_write_file_bytes("", b, 0U); (void)flow_cli_write_file_atomic_backup("", b, 0U, nullptr); (void)flow_cli_restore_file_backup("", ""); return (flow_cli_parse_i64("42", &v) && hex[0] == '\''0'\'') ? (int)v : -1; }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(SDK_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_domain_cli_probe.o
 	@printf '#include "flow_arena_common.h"\nvoid flow_arena_common_probe(uint8_t out[64], const flow_arena_cert_cell_t *in, flow_arena_cert_cell_t *dst);\nvoid flow_arena_common_probe(uint8_t out[64], const flow_arena_cert_cell_t *in, flow_arena_cert_cell_t *dst) { flow_arena_cert_cell_pack_bytes(out, in); flow_arena_cert_cell_unpack_bytes(out, dst); }\n' | \
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(CORE_DIR) -x c -c - -o $(BUILD_DIR)/ir_gate/flow_arena_common_ring0.o
@@ -469,6 +469,8 @@ test-zero-lean: all ring0 oracle
 	@! objdump -d $(BUILD_DIR)/ir_gate/test_searu_mc_sbox.o | grep -Eq '[[:space:]](blr|br|udiv|sdiv)[[:space:]]' || (echo "ERROR: Forbidden br/blr/div in test_searu_mc_sbox!" >&2 && exit 1)
 	@$(CC) $(SEARU_LIB_CFLAGS) $(BUILD_DIR)/ir_gate/test_searu_mc_sbox.o $(BUILD_DIR)/libflow_sdk.a -o $(BUILD_DIR)/ir_gate/test_searu_mc_sbox
 	@$(BUILD_DIR)/ir_gate/test_searu_mc_sbox
+	@$(CC) $(CFLAGS) -Wconversion -DDOMAIN_CLI_TEST_DIR=\"$(BUILD_DIR)/ir_gate\" -iquote $(SDK_DIR) tests/test_domain_cli.c -o $(BUILD_DIR)/ir_gate/test_domain_cli
+	@$(BUILD_DIR)/ir_gate/test_domain_cli
 	@$(MAKE) core-test
 	@echo "================================================================================"
 	@echo "   ALL FLOW v$(FLOW_VERSION) ZERO-LEAN VERIFICATION GATES PASSED"

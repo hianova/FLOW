@@ -18,10 +18,23 @@ extern "C" {
 /* ============================================================================
  * FLOW_DOMAIN_CLI — Layer 1 Shared Host CLI Parsing & Bounded File I/O
  * ============================================================================
- * Extracts the duplicated host CLI boilerplate (`read_file_bytes`, `parse_i64`,
- * `parse_i64_csv`, `analyze` flag parsing, and `--help` / `selftest` dispatch)
- * shared across domain Ring-0 CLI frontends.
+ * Extracts the duplicated host CLI boilerplate (`read_file_bytes`,
+ * `write_file_bytes`, `write_file_atomic_backup`, `restore_file_backup`,
+ * `format_hex`, `parse_i64`, `parse_i64_csv`, `analyze` flag parsing, and
+ * `--help` / `selftest` dispatch) shared across domain Ring-0 CLI frontends.
  * ============================================================================ */
+
+#ifndef FLOW_CLI_BACKUP_MAX_BYTES
+#define FLOW_CLI_BACKUP_MAX_BYTES ((size_t)(64U * 1024U))
+#endif
+
+#ifndef FLOW_CLI_IO_MAX_BYTES
+#define FLOW_CLI_IO_MAX_BYTES ((size_t)(64U * 1024U * 1024U))
+#endif
+
+#ifndef FLOW_CLI_IO_MAX_RETRIES
+#define FLOW_CLI_IO_MAX_RETRIES 64U
+#endif
 
 static inline bool flow_cli_is_help(const char *arg) {
     return arg != NULL && (strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0);
@@ -97,42 +110,178 @@ static inline int flow_cli_parse_i64_csv(const char *csv, int64_t *out, uint32_t
     return 0;
 }
 
-static inline uint8_t *flow_cli_read_file_bytes(const char *path, size_t max_bytes,
-                                                size_t *out_len) {
-    if (!path || !out_len) {
-        return NULL;
-    }
-    FILE *fp = fopen(path, "rb");
-    if (!fp) {
+static inline uint8_t *flow_cli__read_fp_bytes(FILE *fp, size_t max_bytes, size_t *out_len) {
+    if (fp == NULL || out_len == NULL) {
         return NULL;
     }
     if (fseek(fp, 0, SEEK_END) != 0) {
-        (void)fclose(fp);
         return NULL;
     }
     long sz = ftell(fp);
     if (sz < 0 || (unsigned long)sz > (unsigned long)max_bytes) {
-        (void)fclose(fp);
         return NULL;
     }
     if (fseek(fp, 0, SEEK_SET) != 0) {
-        (void)fclose(fp);
         return NULL;
     }
     size_t len = (size_t)sz;
     uint8_t *buf = (uint8_t *)malloc(len > 0U ? len : 1U);
-    if (!buf) {
-        (void)fclose(fp);
+    if (buf == NULL) {
         return NULL;
     }
-    if (len > 0U && fread(buf, 1U, len, fp) != len) {
+    size_t read_total = 0U;
+    for (uint32_t attempt = 0U; read_total < len && attempt < FLOW_CLI_IO_MAX_RETRIES; ++attempt) {
+        errno = 0;
+        size_t chunk = fread(buf + read_total, 1U, len - read_total, fp);
+        read_total += chunk;
+        if (read_total == len) {
+            break;
+        }
+        if (errno != EINTR && errno != EAGAIN) {
+            break;
+        }
+        clearerr(fp);
+    }
+    if (read_total != len) {
         free(buf);
-        (void)fclose(fp);
         return NULL;
     }
-    (void)fclose(fp);
     *out_len = len;
     return buf;
+}
+
+static inline bool flow_cli__fwrite_all_bounded(FILE *fp, const uint8_t *buf, size_t len) {
+    if (fp == NULL || (len > 0U && buf == NULL)) {
+        return false;
+    }
+    size_t written = 0U;
+    for (uint32_t attempt = 0U; written < len && attempt < FLOW_CLI_IO_MAX_RETRIES; ++attempt) {
+        errno = 0;
+        size_t chunk = fwrite(buf + written, 1U, len - written, fp);
+        written += chunk;
+        if (written == len) {
+            break;
+        }
+        if (errno != EINTR && errno != EAGAIN) {
+            return false;
+        }
+        clearerr(fp);
+    }
+    if (written != len) {
+        return false;
+    }
+    for (uint32_t attempt = 0U; attempt < FLOW_CLI_IO_MAX_RETRIES; ++attempt) {
+        errno = 0;
+        if (fflush(fp) == 0) {
+            return true;
+        }
+        if (errno != EINTR && errno != EAGAIN) {
+            return false;
+        }
+        clearerr(fp);
+    }
+    return false;
+}
+
+static inline uint8_t *flow_cli_read_file_bytes(const char *path, size_t max_bytes,
+                                                size_t *out_len) {
+    if (path == NULL || path[0] == '\0' || out_len == NULL) {
+        return NULL;
+    }
+    FILE *fp = fopen(path, "rb");
+    if (fp == NULL) {
+        return NULL;
+    }
+    uint8_t *buf = flow_cli__read_fp_bytes(fp, max_bytes, out_len);
+    (void)fclose(fp);
+    return buf;
+}
+
+static inline bool flow_cli_write_file_bytes(const char *path, const uint8_t *buf, size_t len) {
+    if (path == NULL || path[0] == '\0' || (len > 0U && buf == NULL)) {
+        return false;
+    }
+    if (len > FLOW_CLI_IO_MAX_BYTES) {
+        return false;
+    }
+    FILE *fp = fopen(path, "wb");
+    if (fp == NULL) {
+        return false;
+    }
+    bool ok = flow_cli__fwrite_all_bounded(fp, buf, len);
+    if (fclose(fp) != 0) {
+        return false;
+    }
+    return ok;
+}
+
+static inline bool flow_cli_write_file_atomic_backup(const char *path, const uint8_t *buf,
+                                                     size_t len, const char *bak_path) {
+    if (path == NULL || path[0] == '\0' || (len > 0U && buf == NULL)) {
+        return false;
+    }
+    if (len > FLOW_CLI_IO_MAX_BYTES) {
+        return false;
+    }
+    if (bak_path != NULL && bak_path[0] != '\0') {
+        if (strcmp(path, bak_path) == 0) {
+            return false;
+        }
+        errno = 0;
+        FILE *fp = fopen(path, "rb");
+        if (fp != NULL) {
+            size_t old_len = 0U;
+            uint8_t *old_buf = flow_cli__read_fp_bytes(fp, FLOW_CLI_BACKUP_MAX_BYTES, &old_len);
+            (void)fclose(fp);
+            if (old_buf == NULL) {
+                return false;
+            }
+            bool bak_ok = flow_cli_write_file_bytes(bak_path, old_buf, old_len);
+            free(old_buf);
+            if (!bak_ok) {
+                return false;
+            }
+        } else if (errno != ENOENT) {
+            return false;
+        }
+    }
+    return flow_cli_write_file_bytes(path, buf, len);
+}
+
+static inline bool flow_cli_restore_file_backup(const char *bak_path, const char *target_path) {
+    if (bak_path == NULL || bak_path[0] == '\0' || target_path == NULL ||
+        target_path[0] == '\0') {
+        return false;
+    }
+    size_t bak_len = 0U;
+    uint8_t *bak_buf = flow_cli_read_file_bytes(bak_path, FLOW_CLI_BACKUP_MAX_BYTES, &bak_len);
+    if (bak_buf == NULL) {
+        return false;
+    }
+    if (bak_len == 0U) {
+        free(bak_buf);
+        return false;
+    }
+    bool ok = flow_cli_write_file_bytes(target_path, bak_buf, bak_len);
+    free(bak_buf);
+    return ok;
+}
+
+static inline void flow_cli_format_hex(const uint8_t *buf, size_t len, char *out_hex) {
+    static const char k_hex[] = "0123456789abcdef";
+    if (out_hex == NULL) {
+        return;
+    }
+    if (len == 0U || buf == NULL) {
+        out_hex[0] = '\0';
+        return;
+    }
+    for (size_t i = 0U; i < len; ++i) {
+        uint8_t b = buf[i];
+        out_hex[2U * i] = k_hex[(size_t)(((uint32_t)b >> 4U) & 0x0FU)];
+        out_hex[2U * i + 1U] = k_hex[(size_t)((uint32_t)b & 0x0FU)];
+    }
+    out_hex[2U * len] = '\0';
 }
 
 typedef struct {
