@@ -10,6 +10,7 @@ LEAN ?= false
 LEAN_BIN ?= $(if $(filter true false,$(LEAN)),lean,$(if $(LEAN),$(LEAN),lean))
 LEANCHECKER ?= leanchecker
 PREFIX ?= /usr/local
+JOBS ?= 4
 
 CORE_DIR := core
 SDK_DIR := sdk
@@ -57,6 +58,9 @@ ALL_LEAN_SRCS := $(CORE_LEAN_SRCS) $(SDK_LEAN_SRCS) $(SDK_LEAN_DIR)/Flow.lean
 CORE_OLEANS := $(patsubst %,$(OLEAN_DIR)/Flow/%.olean,$(CORE_LEAN_NAMES))
 SDK_OLEANS := $(patsubst %,$(OLEAN_DIR)/Flow/%.olean,$(SDK_LEAN_NAMES))
 FLOW_SUB_OLEANS := $(CORE_OLEANS) $(SDK_OLEANS)
+CORE_LEAN_CHECKS := $(patsubst %,$(OLEAN_DIR)/Flow/%.checked,$(CORE_LEAN_NAMES))
+SDK_LEAN_CHECKS := $(patsubst %,$(OLEAN_DIR)/Flow/%.checked,$(SDK_LEAN_NAMES))
+FLOW_CHECKS := $(CORE_LEAN_CHECKS) $(SDK_LEAN_CHECKS) $(OLEAN_DIR)/Flow.checked $(OLEAN_DIR)/Core/CoreSoundness.checked
 
 .DEFAULT_GOAL := all
 ALL_DEPS := $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/libflow_sdk.a $(BUILD_DIR)/libflow_core.a $(BUILD_DIR)/flow $(BUILD_DIR)/core_cli $(BUILD_DIR)/test_core_ring0
@@ -64,11 +68,23 @@ ifeq ($(LEAN),true)
 ALL_DEPS += $(OLEAN_DIR)/Flow.olean $(OLEAN_DIR)/Core/CoreSoundness.olean
 endif
 
-.PHONY: all lean core-lean core-test ring0 oracle self-opt test test-zero-lean test-lean test-all verify install uninstall clean
+.PHONY: all lean fast-lean core-lean core-test ring0 oracle self-opt test test-zero-lean test-lean test-all verify fast-verify install uninstall clean
 
 all: $(ALL_DEPS)
 
 lean: $(OLEAN_DIR)/Flow.olean $(OLEAN_DIR)/Core/CoreSoundness.olean
+
+$(OLEAN_DIR)/Flow/%.checked: $(OLEAN_DIR)/Flow/%.olean
+	LEAN_PATH=$(OLEAN_DIR) $(LEANCHECKER) Flow.$* && touch $@
+
+$(OLEAN_DIR)/Flow.checked: $(OLEAN_DIR)/Flow.olean
+	LEAN_PATH=$(OLEAN_DIR) $(LEANCHECKER) Flow && touch $@
+
+$(OLEAN_DIR)/Core/CoreSoundness.checked: $(OLEAN_DIR)/Core/CoreSoundness.olean
+	LEAN_PATH=$(OLEAN_DIR) $(LEANCHECKER) Core.CoreSoundness && touch $@
+
+fast-lean: $(FLOW_CHECKS)
+	@echo "  [Fast-Lean] All 16 Flow + CoreSoundness modules leanchecker verified (incremental)"
 
 $(BUILD_DIR):
 	@mkdir -p $(BUILD_DIR)
@@ -480,9 +496,8 @@ test-lean: $(OLEAN_DIR)/Flow.olean core-lean test-zero-lean
 		printf '%s\n' "$$out" | grep -q 'step=5 chart=1 x=11.0000 dt=10.0000 r0=-1.0000 mode=0x0003 epoch=5 status=0x00' && \
 		printf '%s\n' "$$out" | grep -q 'step=6 chart=1 x=1.0000 dt=10.0000 r0=2.0000 mode=0x0003 epoch=6 status=0x00'
 	@LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --run docs/SymbioticDuality.lean
-	@for m in Flow $(patsubst %,Flow.%,$(CORE_LEAN_NAMES) $(SDK_LEAN_NAMES)); do \
-		LEAN_PATH=$(OLEAN_DIR) $(LEANCHECKER) $$m || exit 1; \
-	done
+	@printf '%s\n' Flow $(patsubst %,Flow.%,$(CORE_LEAN_NAMES) $(SDK_LEAN_NAMES)) | \
+		xargs -P $(JOBS) -I {} sh -c 'LEAN_PATH="$(OLEAN_DIR)" "$(LEANCHECKER)" "$$1" || exit 255' _ {}
 	@awk 'index($$0,"sorry") && !index($$0,"sorryAx") {print "ERROR: sorry found in " FILENAME " at line " NR > "/dev/stderr"; bad=1} END {exit bad}' $(ALL_LEAN_SRCS)
 	@printf 'import Flow.Math\n#check @Flow.Bundle.symbiotic_duality_complete\n' | \
 		LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --stdin > /dev/null
@@ -505,6 +520,20 @@ test-lean: $(OLEAN_DIR)/Flow.olean core-lean test-zero-lean
 test-all: test-lean
 
 verify: test-lean
+
+fast-verify: all fast-lean core-test
+	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H|searu_mc|SEARU_MC' $(CORE_DIR)/*.h || \
+		(echo "ERROR: stdio, #ifdef SEARU_H, or MC synthesizer leaked into core/*.h!" >&2 && exit 1)
+	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H' $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_wire_pack.h $(SDK_DIR)/flow_data_envelope.h $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_builder.h $(SDK_DIR)/flow_sha256.h $(SDK_DIR)/flow_snf_ring0.h $(SDK_DIR)/flow_gram_walsh_ring0.h $(SDK_DIR)/flow_lat4_holonomy_ring0.h $(SDK_DIR)/flow_schema.h $(SDK_DIR)/flow_schema_emit.h $(SDK_DIR)/flow_ir_asm.h $(SDK_DIR)/flow_ir_emit.h || \
+		(echo "ERROR: host stdio.h or SEARU_H guard leaked into freestanding SDK header" >&2 && exit 1)
+	@! grep -En 'IO\.|(:|→|->)[[:space:]]*IO\b|System\.FilePath|import Flow\.(Emit|Schema|Morphism|Canonical|SboxCertBundle|Sdk)' $(CORE_LEAN_SRCS) || \
+		(echo "ERROR: IO or SDK import leaked into core/lean/!" >&2 && exit 1)
+	@awk 'index($$0,"sorry") && !index($$0,"sorryAx") {print "ERROR: sorry found in " FILENAME " at line " NR > "/dev/stderr"; bad=1} END {exit bad}' $(ALL_LEAN_SRCS)
+	@./$(BUILD_DIR)/flow --version | grep -q 'FLOW $(FLOW_VERSION)'
+	@./$(BUILD_DIR)/flow searu-verify
+	@echo "================================================================================"
+	@echo "   ALL FLOW v$(FLOW_VERSION) INCREMENTAL FAST-VERIFY GATES PASSED"
+	@echo "================================================================================"
 
 ifeq ($(LEAN),true)
 test: test-lean
