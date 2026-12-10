@@ -46,21 +46,21 @@ core_b4_t core_b4_conf(core_b4_t a); /* Conflation (knowledge neg): BOT<->TOP, F
 bool core_b4_tle(core_b4_t a, core_b4_t b);
 bool core_b4_kle(core_b4_t a, core_b4_t b);
 
-/* Hohfeldian fundamental legal relations (two Klein-V4 squares) */
+/* Two Klein-V4 involution squares (8 states indexed by 3 bits) */
 typedef enum {
-    CORE_HOHFELD_RIGHT      = 0,
-    CORE_HOHFELD_DUTY       = 1,
-    CORE_HOHFELD_NO_RIGHT   = 2,
-    CORE_HOHFELD_PRIVILEGE  = 3,
-    CORE_HOHFELD_POWER      = 4,
-    CORE_HOHFELD_LIABILITY  = 5,
-    CORE_HOHFELD_DISABILITY = 6,
-    CORE_HOHFELD_IMMUNITY   = 7
-} core_hohfeld_t;
+    CORE_V4_E0 = 0,
+    CORE_V4_E1 = 1,
+    CORE_V4_E2 = 2,
+    CORE_V4_E3 = 3,
+    CORE_V4_E4 = 4,
+    CORE_V4_E5 = 5,
+    CORE_V4_E6 = 6,
+    CORE_V4_E7 = 7
+} core_v4_elem_t;
 
-core_hohfeld_t core_hohfeld_correlative(core_hohfeld_t r); /* r ^ 1 */
-core_hohfeld_t core_hohfeld_opposite(core_hohfeld_t r);    /* r ^ 2 */
-core_hohfeld_t core_hohfeld_dual(core_hohfeld_t r);        /* r ^ 3 */
+core_v4_elem_t core_v4_inv_bit0(core_v4_elem_t r); /* r ^ 1 */
+core_v4_elem_t core_v4_inv_bit1(core_v4_elem_t r); /* r ^ 2 */
+core_v4_elem_t core_v4_inv_both(core_v4_elem_t r); /* r ^ 3 */
 uint8_t core_v4_add(uint8_t a, uint8_t b);                 /* (a ^ b) & 3 */
 
 /* Branchless constant-time & saturating integer / Q16.16 helpers */

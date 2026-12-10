@@ -71,9 +71,9 @@ static int cmd_selftest(bool json_out) {
     }
     checks++;
 
-    if (core_hohfeld_correlative(CORE_HOHFELD_RIGHT) != CORE_HOHFELD_DUTY ||
-        core_hohfeld_opposite(CORE_HOHFELD_POWER) != CORE_HOHFELD_DISABILITY ||
-        core_hohfeld_dual(CORE_HOHFELD_RIGHT) != CORE_HOHFELD_PRIVILEGE) {
+    if (core_v4_inv_bit0(CORE_V4_E0) != CORE_V4_E1 ||
+        core_v4_inv_bit1(CORE_V4_E4) != CORE_V4_E6 ||
+        core_v4_inv_both(CORE_V4_E0) != CORE_V4_E3) {
         return 1;
     }
     checks++;

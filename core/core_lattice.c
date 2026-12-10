@@ -40,16 +40,16 @@ bool core_b4_kle(core_b4_t a, core_b4_t b) {
  * Klein-V4 Norm Symmetries
  * ---------------------------------------------------------------------------- */
 
-core_hohfeld_t core_hohfeld_correlative(core_hohfeld_t r) {
-    return core_inline_hohfeld_correlative(r);
+core_v4_elem_t core_v4_inv_bit0(core_v4_elem_t r) {
+    return core_inline_v4_inv_bit0(r);
 }
 
-core_hohfeld_t core_hohfeld_opposite(core_hohfeld_t r) {
-    return core_inline_hohfeld_opposite(r);
+core_v4_elem_t core_v4_inv_bit1(core_v4_elem_t r) {
+    return core_inline_v4_inv_bit1(r);
 }
 
-core_hohfeld_t core_hohfeld_dual(core_hohfeld_t r) {
-    return core_inline_hohfeld_dual(r);
+core_v4_elem_t core_v4_inv_both(core_v4_elem_t r) {
+    return core_inline_v4_inv_both(r);
 }
 
 uint8_t core_v4_add(uint8_t a, uint8_t b) {

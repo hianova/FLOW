@@ -262,7 +262,7 @@ theorem kjoin_increases_taint (a b : B4) :
 
 end B4
 
-/-- KleinV4ian fundamental legal relations (two Klein-V4 squares) matching core_hohfeld_t. -/
+/-- Two Klein-V4 involution squares matching core_v4_elem_t. -/
 inductive KleinV4
   | right
   | duty

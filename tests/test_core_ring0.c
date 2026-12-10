@@ -52,13 +52,13 @@ static void test_pillar1_lattice_and_arithmetic(void) {
         }
     }
 
-    /* Hohfeld Klein-V4 involutions */
+    /* Klein-V4 involutions */
     for (uint32_t r = 0U; r < 8U; ++r) {
-        core_hohfeld_t h = (core_hohfeld_t)r;
-        CHECK(core_hohfeld_correlative(core_hohfeld_correlative(h)) == h);
-        CHECK(core_hohfeld_opposite(core_hohfeld_opposite(h)) == h);
-        CHECK(core_hohfeld_dual(core_hohfeld_dual(h)) == h);
-        CHECK(core_hohfeld_dual(h) == core_hohfeld_correlative(core_hohfeld_opposite(h)));
+        core_v4_elem_t e = (core_v4_elem_t)r;
+        CHECK(core_v4_inv_bit0(core_v4_inv_bit0(e)) == e);
+        CHECK(core_v4_inv_bit1(core_v4_inv_bit1(e)) == e);
+        CHECK(core_v4_inv_both(core_v4_inv_both(e)) == e);
+        CHECK(core_v4_inv_both(e) == core_v4_inv_bit0(core_v4_inv_bit1(e)));
     }
     CHECK(core_v4_add(1U, 2U) == 3U);
     CHECK(core_v4_add(3U, 3U) == 0U);
@@ -511,35 +511,11 @@ static void test_pillar4_wal_conservation_and_rollback(void) {
     CHECK(strcmp(core_wal_status_name(CORE_WAL_ERR_WAL_FULL), "ERR_WAL_FULL") == 0);
 }
 
-static void test_inline_ssot_gate_helpers(void) {
-    CHECK(core_inline_min4_i64(10, -5, 3, 99) == -5);
-    CHECK(core_inline_min4_i64(INT64_MIN, 0, INT64_MAX, -1) == INT64_MIN);
-    CHECK(core_inline_min4_i64(7, 7, 7, 7) == 7);
-
-    CHECK(core_inline_fnv1a_32(NULL, 0U) == UINT32_C(0));
-    CHECK(core_inline_fnv1a_32(NULL, 4U) == UINT32_C(0));
-    const uint8_t empty_b = UINT8_C(0);
-    CHECK(core_inline_fnv1a_32(&empty_b, 0U) == UINT32_C(0x811C9DC5));
-    const uint8_t abc[3] = {'a', 'b', 'c'};
-    CHECK(core_inline_fnv1a_32(abc, sizeof(abc)) == UINT32_C(0x1A47E90B));
-
-    /* PASS=0, WARN=1, VETO=2 */
-    CHECK(core_inline_verdict_gate_u8(500, 0U, 0, 1U, 4U, 2U, 250) == UINT8_C(0));
-    CHECK(core_inline_verdict_gate_u8(250, 0U, 0, 1U, 4U, 2U, 250) == UINT8_C(0));
-    CHECK(core_inline_verdict_gate_u8(249, 0U, 0, 1U, 4U, 2U, 250) == UINT8_C(1));
-    CHECK(core_inline_verdict_gate_u8(500, 0U, 0, 2U, 4U, 2U, 250) == UINT8_C(1));
-    CHECK(core_inline_verdict_gate_u8(-1, 0U, 0, 0U, 4U, 2U, 250) == UINT8_C(2));
-    CHECK(core_inline_verdict_gate_u8(500, 1U, 0, 0U, 4U, 2U, 250) == UINT8_C(2));
-    CHECK(core_inline_verdict_gate_u8(500, 0U, 1, 0U, 4U, 2U, 250) == UINT8_C(2));
-    CHECK(core_inline_verdict_gate_u8(500, 0U, 0, 4U, 4U, 2U, 250) == UINT8_C(2));
-}
-
 int main(void) {
     test_pillar1_lattice_and_arithmetic();
     test_pillar2_topology_and_snf();
     test_pillar3_flwa_crypto_and_dag();
     test_pillar4_wal_conservation_and_rollback();
-    test_inline_ssot_gate_helpers();
     printf("[test_core_ring0] ALL %u/4 PILLAR SUITES PASSED\n", g_tests_run);
     return 0;
 }

@@ -33,21 +33,6 @@ SEARU_LIB_CFLAGS := -std=c17 -mgeneral-regs-only \
                     -fsanitize-trap=all \
                     -Wall -Wextra -Wpedantic -Wundef -Wmissing-prototypes -Werror -O2
 
-C_SOURCES := $(CORE_DIR)/flow_opt_params.h $(CORE_DIR)/flow.h $(CORE_DIR)/flow_cholesky_sdd.h \
-             $(CORE_DIR)/flow_schema_rt.h $(CORE_DIR)/flow_arena_common.h $(CORE_DIR)/searu.h \
-             $(CORE_DIR)/core_ring0.h $(CORE_DIR)/core_inline.h \
-             $(CORE_DIR)/core_lattice.c $(CORE_DIR)/core_topology.c \
-             $(CORE_DIR)/core_envelope.c $(CORE_DIR)/core_wal.c \
-             $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_wire_pack.h $(SDK_DIR)/flow_data_envelope.h \
-             $(SDK_DIR)/flow_domain_cli.h $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_builder.h \
-             $(SDK_DIR)/flow_ir_io.h $(SDK_DIR)/flow_sha256.h $(SDK_DIR)/flow_sha256_io.h \
-             $(SDK_DIR)/flow_cert_linalg.h $(SDK_DIR)/flow_snf_ring0.h \
-             $(SDK_DIR)/flow_gram_walsh_ring0.h $(SDK_DIR)/flow_lat4_holonomy_ring0.h \
-             $(SDK_DIR)/searu_mc_gf2.h $(SDK_DIR)/flow_ir_synth.h $(SDK_DIR)/flow_schema.h \
-             $(SDK_DIR)/flow_schema_emit.h $(SDK_DIR)/flow_ir_asm.h $(SDK_DIR)/flow_ir_emit.h \
-             $(SDK_DIR)/flow_cli.c tests/ir_schema_gate.c tests/zero_lean_gate_gen.c \
-             tests/test_searu_mc_sbox.c
-
 CORE_LEAN_NAMES := Core BitAlgebra Bundle Interval FiniteSum CholeskySDD ParityCAR Math
 SDK_LEAN_NAMES := Emit Schema Morphism Canonical SboxCertBundle Sdk
 
@@ -149,25 +134,47 @@ $(OLEAN_DIR)/Core/CoreSoundness.olean: $(CORE_LEAN_DIR)/Core/CoreSoundness.lean 
 
 # --- Layer 0 C Ring-0 Objects (`-Icore` only; ZERO `-Isdk`) ---
 
+define CHECK_RING0_PURE_GPR
+	@test -z "$$(nm -u $(1))" || (echo "ERROR: Undefined symbols in freestanding $(1):" && nm -u $(1) && exit 1)
+	@! objdump -d $(1) | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
+		(echo "ERROR: Division or indirect jump/call emitted in $(1)!" && objdump -d $(1) && exit 1)
+	@! objdump -d $(1) | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
+		(echo "ERROR: FPU/SIMD instruction emitted in $(1)!" && objdump -d $(1) && exit 1)
+endef
+
+define CHECK_RING0_NO_BRANCH
+	$(call CHECK_RING0_PURE_GPR,$(1))
+	@! objdump -d $(1) | grep -Eq '[[:space:]](b\.(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)|cbn?z|tbn?z|j(e|ne|z|nz|g|ge|l|le|a|ae|b|be|s|ns|o|no))[[:space:]]' || \
+		(echo "ERROR: Conditional branch instruction emitted in $(1)!" && objdump -d $(1) && exit 1)
+endef
+
+define CHECK_LIB_PURE_GPR
+	@! nm -u $(1) | grep -Eq '(^|[^A-Za-z0-9_])(_?malloc|_?calloc|_?realloc|_?free|_?strtod|_?strtof|_?atof|__u?divti3|__u?modti3)(@|$$)' || \
+		(echo "ERROR: Forbidden runtime/heap/float symbol in $(1)!" && nm -u $(1) && exit 1)
+	@! objdump -d $(1) | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
+		(echo "ERROR: Division or indirect jump/call emitted in $(1)!" && objdump -d $(1) && exit 1)
+	@! objdump -d $(1) | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
+		(echo "ERROR: FPU/SIMD instruction emitted in $(1)!" && objdump -d $(1) && exit 1)
+endef
+
+define GATE0_ISOLATION_CHECKS
+	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H|searu_mc|SEARU_MC' $(CORE_DIR)/*.h || \
+		(echo "ERROR: stdio, #ifdef SEARU_H, or MC synthesizer leaked into core/*.h!" >&2 && exit 1)
+	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H' $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_wire_pack.h $(SDK_DIR)/flow_data_envelope.h $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_builder.h $(SDK_DIR)/flow_sha256.h $(SDK_DIR)/flow_snf_ring0.h $(SDK_DIR)/flow_gram_walsh_ring0.h $(SDK_DIR)/flow_lat4_holonomy_ring0.h $(SDK_DIR)/flow_schema.h $(SDK_DIR)/flow_schema_emit.h $(SDK_DIR)/flow_ir_asm.h $(SDK_DIR)/flow_ir_emit.h || \
+		(echo "ERROR: host stdio.h or SEARU_H guard leaked into freestanding SDK header" >&2 && exit 1)
+	@! grep -En '#ifdef[[:space:]]+SEARU_H' $(SDK_DIR)/flow_ir_synth.h || \
+		(echo "ERROR: Order-dependent #ifdef SEARU_H guard leaked into sdk/flow_ir_synth.h!" >&2 && exit 1)
+	@! grep -Eiq '(^|[^a-zA-Z0-9])(Silicon|Quantum|Spatial|Market|TAIFEX|Sky130|Euv7|Sic800v|Flexbox|BeerLambert|Bloom|Hohfeld|Hume|Bilattice|Penumbra|straddle|posLots|netPnl|roundtripFriction|bidQ16|askQ16|maxQuote|kurtosis|contrast_ducking|GuardBatch|admitGuard)([^a-zA-Z0-9]|$$)' $(CORE_DIR)/*.h $(CORE_DIR)/*.c $(SDK_DIR)/*.h $(SDK_DIR)/*.c || \
+		(echo "ERROR: Domain-specific or domain-laundered identifier leaked into FLOW C core/sdk!" >&2 && exit 1)
+endef
+
 $(BUILD_DIR)/flow_ring0.o: $(CORE_DIR)/flow.h $(CORE_DIR)/flow_opt_params.h | $(BUILD_DIR)
 	printf '#include "flow.h"\n' | $(CC) $(FREESTANDING_CFLAGS) -x c -I$(CORE_DIR) -c - -o $@
-	@test -z "$$(nm -u $@)" || (echo "ERROR: Undefined symbols in freestanding Ring-0 object:" && nm -u $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '[[:space:]](b\.(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)|cbn?z|tbn?z|j(e|ne|z|nz|g|ge|l|le|a|ae|b|be|s|ns|o|no))[[:space:]]' || \
-		(echo "ERROR: Conditional branch instruction emitted in Ring-0 kernel!" && objdump -d $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
-		(echo "ERROR: Division or indirect jump/call emitted in Ring-0 kernel!" && objdump -d $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
-		(echo "ERROR: FPU/SIMD instruction emitted in Ring-0 kernel!" && objdump -d $@ && exit 1)
+	$(call CHECK_RING0_NO_BRANCH,$@)
 
 $(BUILD_DIR)/searu_ring0.o: $(CORE_DIR)/searu.h $(CORE_DIR)/flow.h $(CORE_DIR)/flow_opt_params.h | $(BUILD_DIR)
 	printf '#include "searu.h"\n' | $(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -DSEARU_EXPORT_RING0=1 -x c -I$(CORE_DIR) -c - -o $@
-	@test -z "$$(nm -u $@)" || (echo "ERROR: Undefined symbols in freestanding SEARU Ring-0 object:" && nm -u $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '[[:space:]](b\.(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)|cbn?z|tbn?z|j(e|ne|z|nz|g|ge|l|le|a|ae|b|be|s|ns|o|no))[[:space:]]' || \
-		(echo "ERROR: Conditional branch instruction emitted in SEARU Ring-0 kernel!" && objdump -d $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
-		(echo "ERROR: Division or indirect jump/call emitted in SEARU Ring-0 kernel!" && objdump -d $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
-		(echo "ERROR: FPU/SIMD instruction emitted in SEARU Ring-0 kernel!" && objdump -d $@ && exit 1)
+	$(call CHECK_RING0_NO_BRANCH,$@)
 
 $(BUILD_DIR)/searu_solvers.o: $(CORE_DIR)/searu.h $(CORE_DIR)/flow.h $(CORE_DIR)/flow_opt_params.h | $(BUILD_DIR)
 	printf '#include "searu.h"\n' | $(CC) $(SEARU_LIB_CFLAGS) -DSEARU_EXPORT_SOLVERS=1 -x c -I$(CORE_DIR) -c - -o $@
@@ -175,146 +182,84 @@ $(BUILD_DIR)/searu_solvers.o: $(CORE_DIR)/searu.h $(CORE_DIR)/flow.h $(CORE_DIR)
 $(BUILD_DIR)/libsearu.a: $(BUILD_DIR)/searu_ring0.o $(BUILD_DIR)/searu_solvers.o
 	rm -f $@
 	ar rcs $@ $(BUILD_DIR)/searu_ring0.o $(BUILD_DIR)/searu_solvers.o
-	@! nm -u $@ | grep -Eq '(^|[^A-Za-z0-9_])(_?malloc|_?calloc|_?realloc|_?free|_?strtod|_?strtof|_?atof|__u?divti3|__u?modti3)(@|$$)' || \
-		(echo "ERROR: Forbidden runtime/heap/float symbol in libsearu.a!" && nm -u $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
-		(echo "ERROR: Division or indirect jump/call emitted in libsearu.a!" && objdump -d $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
-		(echo "ERROR: FPU/SIMD instruction emitted in libsearu.a!" && objdump -d $@ && exit 1)
+	$(call CHECK_LIB_PURE_GPR,$@)
 
 # --- Layer 1 SDK Objects (Freestanding `flow_ir_wire.h` + `flow_ir.h` + `searu_mc_gf2.h`) ---
 
 $(BUILD_DIR)/flow_ir_wire_ring0.o: $(SDK_DIR)/flow_ir_wire.h | $(BUILD_DIR)
 	printf '#include "flow_ir_wire.h"\nsize_t flow_ir_wire_ring0_probe(uint8_t *buf, const uint32_t ins[3]);\nsize_t flow_ir_wire_ring0_probe(uint8_t *buf, const uint32_t ins[3]) { flow_ir_wire_write_header(buf, FLOW_IR_MULT_LINEAR, FLOW_IR_FLAG_CLEAN, 4U, 2U, 1U, 2U, 0U, "ring0_wire"); flow_ir_wire_write_val(buf + FLOW_IR_HEADER_BYTES, 8U, 0U, "v0"); flow_ir_wire_write_op(buf + FLOW_IR_HEADER_BYTES + FLOW_IR_VAL_WIRE_B, FLOW_IR_OP_XOR_VEC, 2U, 2U, ins, 0U, 0U, 0ULL, 0ULL, 0ULL, 0ULL); return flow_ir_wire_seal_trailer(buf, FLOW_IR_WIRE_BODY_BYTES(4U, 2U, 1U, 2U, 0U)); }\n' | \
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(SDK_DIR) -x c -c - -o $@
-	@test -z "$$(nm -u $@)" || (echo "ERROR: Undefined symbols in freestanding flow_ir_wire_ring0.o:" && nm -u $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
-		(echo "ERROR: Division or indirect jump/call emitted in flow_ir_wire_ring0.o!" && objdump -d $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
-		(echo "ERROR: FPU/SIMD instruction emitted in flow_ir_wire_ring0.o!" && objdump -d $@ && exit 1)
+	$(call CHECK_RING0_PURE_GPR,$@)
 
 $(BUILD_DIR)/flow_wire_pack_ring0.o: $(SDK_DIR)/flow_wire_pack.h $(SDK_DIR)/flow_ir_wire.h | $(BUILD_DIR)
 	printf '#include "flow_wire_pack.h"\nbool flow_wire_pack_ring0_probe(const uint64_t (*in_cells)[8], uint32_t n, uint8_t *wire, size_t cap, size_t *wlen, uint64_t (*out_cells)[8], uint32_t *out_n);\nbool flow_wire_pack_ring0_probe(const uint64_t (*in_cells)[8], uint32_t n, uint8_t *wire, size_t cap, size_t *wlen, uint64_t (*out_cells)[8], uint32_t *out_n) { return flow_arena_pack_cells(in_cells, n, wire, cap, wlen) && flow_arena_unpack_cells(wire, *wlen, out_cells, n, out_n); }\n' | \
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(SDK_DIR) -x c -c - -o $@
-	@test -z "$$(nm -u $@)" || (echo "ERROR: Undefined symbols in freestanding flow_wire_pack_ring0.o:" && nm -u $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
-		(echo "ERROR: Division or indirect jump/call emitted in flow_wire_pack_ring0.o!" && objdump -d $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
-		(echo "ERROR: FPU/SIMD instruction emitted in flow_wire_pack_ring0.o!" && objdump -d $@ && exit 1)
+	$(call CHECK_RING0_PURE_GPR,$@)
 
 $(BUILD_DIR)/flow_data_envelope_ring0.o: $(SDK_DIR)/flow_data_envelope.h $(SDK_DIR)/flow_wire_pack.h $(SDK_DIR)/flow_ir_wire.h | $(BUILD_DIR)
 	printf '#include "flow_data_envelope.h"\nbool flow_data_envelope_ring0_probe(flow_data_env_hdr_t *hdr, const uint8_t *raw, size_t total_len, const flow_data_env_hdr_t **out_hdr, const uint8_t **out_pay);\nbool flow_data_envelope_ring0_probe(flow_data_env_hdr_t *hdr, const uint8_t *raw, size_t total_len, const flow_data_env_hdr_t **out_hdr, const uint8_t **out_pay) { return flow_data_env_init_hdr(hdr, UINT64_C(1), UINT64_C(2), 4U, 1U, 4U, 0U, raw) && flow_data_env_validate(raw, total_len, UINT64_C(1), out_hdr, out_pay); }\n' | \
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(SDK_DIR) -x c -c - -o $@
-	@test -z "$$(nm -u $@)" || (echo "ERROR: Undefined symbols in freestanding flow_data_envelope_ring0.o:" && nm -u $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
-		(echo "ERROR: Division or indirect jump/call emitted in flow_data_envelope_ring0.o!" && objdump -d $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
-		(echo "ERROR: FPU/SIMD instruction emitted in flow_data_envelope_ring0.o!" && objdump -d $@ && exit 1)
+	$(call CHECK_RING0_PURE_GPR,$@)
 
 $(BUILD_DIR)/flow_ir_ring0.o: $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_wire_pack.h $(SDK_DIR)/flow_ir_wire.h $(CORE_DIR)/flow.h $(CORE_DIR)/flow_opt_params.h | $(BUILD_DIR)
 	printf '#include "flow_ir.h"\nbool flow_ir_ring0_probe(flow_ir_prog_t *p, const uint8_t *buf, size_t len, uint8_t *pk_buf, size_t pk_cap, size_t *pk_len, const uint64_t *inv, uint64_t *outv, flow_ir_dag_stats_t *st);\nbool flow_ir_ring0_probe(flow_ir_prog_t *p, const uint8_t *buf, size_t len, uint8_t *pk_buf, size_t pk_cap, size_t *pk_len, const uint64_t *inv, uint64_t *outv, flow_ir_dag_stats_t *st) { return flow_ir_load_bytes(p, buf, len) && flow_ir_validate(p) && flow_ir_encode_packed_bytes(p, pk_buf, pk_cap, pk_len) && flow_ir_admits_unitary(p) && flow_ir_analyze_dag(p, st) && flow_ir_eval_u64(p, inv, outv); }\n' | \
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(CORE_DIR) -I$(SDK_DIR) -x c -c - -o $@
-	@test -z "$$(nm -u $@)" || (echo "ERROR: Undefined symbols in freestanding flow_ir_ring0.o:" && nm -u $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
-		(echo "ERROR: Division or indirect jump/call emitted in flow_ir_ring0.o!" && objdump -d $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
-		(echo "ERROR: FPU/SIMD instruction emitted in flow_ir_ring0.o!" && objdump -d $@ && exit 1)
+	$(call CHECK_RING0_PURE_GPR,$@)
 
 $(BUILD_DIR)/searu_mc_gf2.o: $(SDK_DIR)/searu_mc_gf2.h $(CORE_DIR)/searu.h $(CORE_DIR)/flow.h $(CORE_DIR)/flow_opt_params.h | $(BUILD_DIR)
-	printf '#include "searu_mc_gf2.h"\n' | $(CC) $(SEARU_LIB_CFLAGS) -DSEARU_EXPORT_MC_GF2=1 -x c -I$(CORE_DIR) -I$(SDK_DIR) -c - -o $@
+	printf '#include "searu_mc_gf2.h"\n' | $(CC) $(SEARU_LIB_CFLAGS) -DSEARU_EXPORT_MC_GF2=1 -DSEARU_MC_GF2_IMPL=1 -x c -I$(CORE_DIR) -I$(SDK_DIR) -c - -o $@
 
 $(BUILD_DIR)/libflow_sdk.a: $(BUILD_DIR)/searu_mc_gf2.o
 	rm -f $@
 	ar rcs $@ $(BUILD_DIR)/searu_mc_gf2.o
-	@! nm -u $@ | grep -Eq '(^|[^A-Za-z0-9_])(_?malloc|_?calloc|_?realloc|_?free|_?strtod|_?strtof|_?atof|__u?divti3|__u?modti3)(@|$$)' || \
-		(echo "ERROR: Forbidden runtime/heap/float symbol in libflow_sdk.a!" && nm -u $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
-		(echo "ERROR: Division or indirect jump/call emitted in libflow_sdk.a!" && objdump -d $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
-		(echo "ERROR: FPU/SIMD instruction emitted in libflow_sdk.a!" && objdump -d $@ && exit 1)
+	$(call CHECK_LIB_PURE_GPR,$@)
 
 $(BUILD_DIR)/flow_cholesky_sdd_ring0.o: $(CORE_DIR)/flow_cholesky_sdd.h $(CORE_DIR)/flow.h $(CORE_DIR)/flow_opt_params.h | $(BUILD_DIR)
 	printf '#include "flow_cholesky_sdd.h"\nint flow_chol_probe(int n, const int64_t *A, const int64_t *L, int64_t *mu);\nint flow_chol_probe(int n, const int64_t *A, const int64_t *L, int64_t *mu) { return flow_cholesky_sdd_floor_i64(n, 64, A, L, mu); }\n' | \
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(CORE_DIR) -x c -c - -o $@
-	@test -z "$$(nm -u $@)" || (echo "ERROR: Undefined symbols in flow_cholesky_sdd_ring0.o:" && nm -u $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
-		(echo "ERROR: Division or indirect jump/call emitted in flow_cholesky_sdd_ring0.o!" && objdump -d $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
-		(echo "ERROR: FPU/SIMD instruction emitted in flow_cholesky_sdd_ring0.o!" && objdump -d $@ && exit 1)
+	$(call CHECK_RING0_PURE_GPR,$@)
 
 $(BUILD_DIR)/flow_ir_builder_ring0.o: $(SDK_DIR)/flow_ir_builder.h $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_wire.h $(CORE_DIR)/flow.h $(CORE_DIR)/flow_opt_params.h | $(BUILD_DIR)
 	printf '#include "flow_ir_builder.h"\nbool flow_builder_probe(flow_ir_builder_ws_t *ws, uint64_t c);\nbool flow_builder_probe(flow_ir_builder_ws_t *ws, uint64_t c) { flow_ir_builder_init(ws, "probe"); uint32_t v = flow_ir_emit_const(&ws->ir_prog, 16U, c, "c0"); ws->ir_prog.outputs[0] = v; ws->ir_prog.num_outputs = 1U; return flow_ir_builder_seal(ws); }\n' | \
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(CORE_DIR) -I$(SDK_DIR) -x c -c - -o $@
-	@test -z "$$(nm -u $@)" || (echo "ERROR: Undefined symbols in flow_ir_builder_ring0.o:" && nm -u $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
-		(echo "ERROR: Division or indirect jump/call emitted in flow_ir_builder_ring0.o!" && objdump -d $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
-		(echo "ERROR: FPU/SIMD instruction emitted in flow_ir_builder_ring0.o!" && objdump -d $@ && exit 1)
+	$(call CHECK_RING0_PURE_GPR,$@)
 
 $(BUILD_DIR)/flow_sha256_ring0.o: $(SDK_DIR)/flow_sha256.h | $(BUILD_DIR)
 	printf '#include "flow_sha256.h"\nvoid flow_sha_probe(const void *d, size_t len, char out[65]);\nvoid flow_sha_probe(const void *d, size_t len, char out[65]) { flow_sha256_bytes_hex(d, len, out); }\n' | \
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(SDK_DIR) -x c -c - -o $@
-	@test -z "$$(nm -u $@)" || (echo "ERROR: Undefined symbols in flow_sha256_ring0.o:" && nm -u $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
-		(echo "ERROR: Division or indirect jump/call emitted in flow_sha256_ring0.o!" && objdump -d $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
-		(echo "ERROR: FPU/SIMD instruction emitted in flow_sha256_ring0.o!" && objdump -d $@ && exit 1)
+	$(call CHECK_RING0_PURE_GPR,$@)
 
 $(BUILD_DIR)/flow_schema_ring0.o: $(SDK_DIR)/flow_schema.h $(SDK_DIR)/flow_schema_emit.h $(CORE_DIR)/flow_schema_rt.h | $(BUILD_DIR)
 	printf '#include "flow_schema.h"\n#include "flow_schema_emit.h"\nflow_schema_fiber_t p_ar(const char *s, size_t n, flow_arena_spec_t *a, char *b, size_t c);\nflow_schema_fiber_t p_ar(const char *s, size_t n, flow_arena_spec_t *a, char *b, size_t c) { flow_schema_fiber_t f = flow_schema_parse_arena(s, n, a); if (f.code == FLOW_SCHEMA_OK) { (void)flow_schema_emit_arena_c17(a, b, c, 0); } return f; }\n' | \
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(SDK_DIR) -x c -c - -o $@
-	@test -z "$$(nm -u $@)" || (echo "ERROR: Undefined symbols in flow_schema_ring0.o:" && nm -u $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
-		(echo "ERROR: Division or indirect jump/call emitted in flow_schema_ring0.o!" && objdump -d $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
-		(echo "ERROR: FPU/SIMD instruction emitted in flow_schema_ring0.o!" && objdump -d $@ && exit 1)
+	$(call CHECK_RING0_PURE_GPR,$@)
 
 $(BUILD_DIR)/flow_ir_asm_ring0.o: $(SDK_DIR)/flow_ir_asm.h $(SDK_DIR)/flow_ir_emit.h $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_schema.h $(SDK_DIR)/flow_schema_emit.h $(CORE_DIR)/flow.h $(CORE_DIR)/flow_opt_params.h | $(BUILD_DIR)
 	printf '#include "flow_ir_asm.h"\n#include "flow_ir_emit.h"\nflow_ir_asm_status_t p_ir(const char *s, size_t n, flow_ir_prog_t *p, flow_ir_asm_ctx_t *ctx, char *b, size_t c);\nflow_ir_asm_status_t p_ir(const char *s, size_t n, flow_ir_prog_t *p, flow_ir_asm_ctx_t *ctx, char *b, size_t c) { flow_ir_asm_status_t st = flow_ir_asm_parse(s, n, p, ctx); if (st.code == FLOW_IR_ASM_OK) { (void)flow_ir_emit_c17(p, "k", b, c, 0); } return st; }\n' | \
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(CORE_DIR) -I$(SDK_DIR) -x c -c - -o $@
-	@test -z "$$(nm -u $@)" || (echo "ERROR: Undefined symbols in flow_ir_asm_ring0.o:" && nm -u $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
-		(echo "ERROR: Division or indirect jump/call emitted in flow_ir_asm_ring0.o!" && objdump -d $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
-		(echo "ERROR: FPU/SIMD instruction emitted in flow_ir_asm_ring0.o!" && objdump -d $@ && exit 1)
+	$(call CHECK_RING0_PURE_GPR,$@)
 
 $(BUILD_DIR)/flow_snf_ring0.o: $(SDK_DIR)/flow_snf_ring0.h | $(BUILD_DIR)
 	printf '#include "flow_snf_ring0.h"\nint flow_snf_probe(const int64_t *m, uint32_t r, uint32_t c, uint32_t *rk, uint32_t *tc, int64_t inv[FLOW_SNF_MAX_N], uint64_t tor[FLOW_SNF_MAX_N]);\nint flow_snf_probe(const int64_t *m, uint32_t r, uint32_t c, uint32_t *rk, uint32_t *tc, int64_t inv[FLOW_SNF_MAX_N], uint64_t tor[FLOW_SNF_MAX_N]) { (void)flow_sdiv_i64(inv[0], (int64_t)flow_gcd_u64(r + 1U, c + 1U)); return flow_snf_i64_raw(m, r, c, FLOW_SNF_MAX_N, rk, tc, inv, tor); }\n' | \
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(SDK_DIR) -x c -c - -o $@
-	@test -z "$$(nm -u $@)" || (echo "ERROR: Undefined symbols in freestanding flow_snf_ring0.o:" && nm -u $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
-		(echo "ERROR: Division or indirect jump/call emitted in flow_snf_ring0.o!" && objdump -d $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
-		(echo "ERROR: FPU/SIMD instruction emitted in flow_snf_ring0.o!" && objdump -d $@ && exit 1)
+	$(call CHECK_RING0_PURE_GPR,$@)
 
 $(BUILD_DIR)/flow_gram_walsh_ring0.o: $(SDK_DIR)/flow_gram_walsh_ring0.h | $(BUILD_DIR)
 	printf '#include "flow_gram_walsh_ring0.h"\nint flow_gw_probe(uint32_t n, const int64_t *q, const int64_t *u, const int64_t *v, flow_gram_res_t *out, uint64_t tt, int32_t w[64], int32_t *ma, uint64_t *p, uint64_t *u2);\nint flow_gw_probe(uint32_t n, const int64_t *q, const int64_t *u, const int64_t *v, flow_gram_res_t *out, uint64_t tt, int32_t w[64], int32_t *ma, uint64_t *p, uint64_t *u2) { int r1 = flow_gram_congruence_i128(n, q, u, v, out); int r2 = flow_fwht_u64_tt(n, tt, w, ma, p, u2); return r1 + r2; }\n' | \
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(SDK_DIR) -x c -c - -o $@
-	@test -z "$$(nm -u $@)" || (echo "ERROR: Undefined symbols in freestanding flow_gram_walsh_ring0.o:" && nm -u $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
-		(echo "ERROR: Division or indirect jump/call emitted in flow_gram_walsh_ring0.o!" && objdump -d $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
-		(echo "ERROR: FPU/SIMD instruction emitted in flow_gram_walsh_ring0.o!" && objdump -d $@ && exit 1)
+	$(call CHECK_RING0_PURE_GPR,$@)
 
 $(BUILD_DIR)/flow_lat4_holonomy_ring0.o: $(SDK_DIR)/flow_lat4_holonomy_ring0.h | $(BUILD_DIR)
 	printf '#include "flow_lat4_holonomy_ring0.h"\nuint32_t flow_lat4_probe(uint8_t x, uint8_t y, uint8_t z);\nuint32_t flow_lat4_probe(uint8_t x, uint8_t y, uint8_t z) { return (uint32_t)flow_lat4_flip(x) + (uint32_t)flow_lat4_dual(x) + (uint32_t)flow_lat4_meet_t(x, y) + (uint32_t)flow_lat4_join_t(x, y) + (uint32_t)flow_lat4_meet_k(x, y) + (uint32_t)flow_lat4_join_k(x, y) + (uint32_t)flow_lat4_le_t(x, y) + (uint32_t)flow_lat4_le_k(x, y) + (uint32_t)flow_z4_cycle3(x, y, z) + (uint32_t)flow_z4_path_defect3(x, y, z) + (uint32_t)flow_v4_cycle3(x, y, z) + (uint32_t)flow_z4_is_coboundary3(x, y, z) + (uint32_t)flow_v4_is_coboundary3(x, y, z); }\n' | \
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(SDK_DIR) -x c -c - -o $@
-	@test -z "$$(nm -u $@)" || (echo "ERROR: Undefined symbols in freestanding flow_lat4_holonomy_ring0.o:" && nm -u $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
-		(echo "ERROR: Division or indirect jump/call emitted in flow_lat4_holonomy_ring0.o!" && objdump -d $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
-		(echo "ERROR: FPU/SIMD instruction emitted in flow_lat4_holonomy_ring0.o!" && objdump -d $@ && exit 1)
+	$(call CHECK_RING0_PURE_GPR,$@)
 
 CORE_RING0_OBJS := $(BUILD_DIR)/core_lattice_ring0.o $(BUILD_DIR)/core_topology_ring0.o \
                   $(BUILD_DIR)/core_envelope_ring0.o $(BUILD_DIR)/core_wal_ring0.o
 
 $(BUILD_DIR)/core_%_ring0.o: $(CORE_DIR)/core_%.c $(CORE_DIR)/core_ring0.h $(CORE_DIR)/core_inline.h | $(BUILD_DIR)
 	$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -Wconversion -I$(CORE_DIR) -c $< -o $@
-	@test -z "$$(nm -u $@)" || (echo "ERROR: Undefined symbols in $@:" && nm -u $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '[[:space:]](udiv|sdiv|divq?|idivq?|blr|br)[[:space:]]' || \
-		(echo "ERROR: Division or indirect jump/call emitted in $@!" && objdump -d $@ && exit 1)
-	@! objdump -d $@ | grep -Eq '([[:space:]]|%)(fadd|fsub|fmul|fdiv|scvtf|ucvtf|fcvtzs|fcvtzu|fcmp|fmov|addsd|subsd|mulsd|divsd|cvtsi2sd|cvttsd2si|xmm[0-9]|ymm[0-9]|zmm[0-9])' || \
-		(echo "ERROR: FPU/SIMD instruction emitted in $@!" && objdump -d $@ && exit 1)
+	$(call CHECK_RING0_PURE_GPR,$@)
 
 $(BUILD_DIR)/libflow_core.a: $(CORE_RING0_OBJS)
 	rm -f $@
@@ -339,8 +284,18 @@ $(BUILD_DIR)/flow: $(SDK_DIR)/flow_cli.c $(CORE_DIR)/flow.h $(CORE_DIR)/flow_sch
 	@! nm -u $@ | grep -Eq '(^|[^A-Za-z0-9_])(_?malloc|_?calloc|_?realloc|_?free|_?strtod|_?strtof|_?atof)(@|$$)' || \
 		(echo "ERROR: Heap or float symbol leaked into universal flow CLI!" && nm -u $@ && exit 1)
 
-self-opt: $(BUILD_DIR)/flow
-	./$(BUILD_DIR)/flow self-opt $(CORE_DIR)/flow_opt_params.h
+$(BUILD_DIR)/test_searu_verify: tests/test_searu_verify.c $(CORE_DIR)/flow.h $(CORE_DIR)/searu.h $(CORE_DIR)/flow_opt_params.h $(BUILD_DIR)/libsearu.a | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -mgeneral-regs-only -fsanitize=signed-integer-overflow,shift,bounds,null,return,unreachable -fsanitize-trap=all -DSEARU_EXPORT_RING0=1 -DSEARU_EXPORT_SOLVERS=1 -I$(CORE_DIR) tests/test_searu_verify.c $(BUILD_DIR)/libsearu.a -o $@
+	@! nm -u $@ | grep -Eq '(^|[^A-Za-z0-9_])(_?malloc|_?calloc|_?realloc|_?free|_?strtod|_?strtof|_?atof)(@|$$)' || \
+		(echo "ERROR: Heap or float symbol leaked into test_searu_verify!" && nm -u $@ && exit 1)
+
+$(BUILD_DIR)/flow_self_opt: tools/flow_self_opt.c $(CORE_DIR)/flow.h $(CORE_DIR)/searu.h $(CORE_DIR)/flow_opt_params.h $(BUILD_DIR)/libsearu.a | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -mgeneral-regs-only -fsanitize=signed-integer-overflow,shift,bounds,null,return,unreachable -fsanitize-trap=all -DSEARU_EXPORT_RING0=1 -DSEARU_EXPORT_SOLVERS=1 -I$(CORE_DIR) tools/flow_self_opt.c $(BUILD_DIR)/libsearu.a -o $@
+	@! nm -u $@ | grep -Eq '(^|[^A-Za-z0-9_])(_?malloc|_?calloc|_?realloc|_?free|_?strtod|_?strtof|_?atof)(@|$$)' || \
+		(echo "ERROR: Heap or float symbol leaked into flow_self_opt!" && nm -u $@ && exit 1)
+
+self-opt: $(BUILD_DIR)/flow_self_opt
+	./$(BUILD_DIR)/flow_self_opt $(CORE_DIR)/flow_opt_params.h
 	$(MAKE) test
 
 oracle: $(BUILD_DIR)/flow $(BUILD_DIR)/core_cli
@@ -360,19 +315,12 @@ core-lean: $(OLEAN_DIR)/Core/CoreSoundness.olean
 		(echo "ERROR: proof hole detected in CoreSoundness.lean!" >&2 && exit 1)
 	@echo "  [Core-Lean] Core.CoreSoundness leanchecker PASS (0 sorry/axiom/native_decide)"
 
-test-zero-lean: all ring0 oracle
+test-zero-lean: all ring0 oracle $(BUILD_DIR)/test_searu_verify
 	@echo "=== [Gate 0] Strict Layer Isolation (core vs sdk) & Anti-Domain-Laundering Gate ==="
-	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H|searu_mc|SEARU_MC' $(CORE_DIR)/*.h || \
-		(echo "ERROR: stdio, #ifdef SEARU_H, or MC synthesizer leaked into core/*.h!" >&2 && exit 1)
-	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H' $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_wire_pack.h $(SDK_DIR)/flow_data_envelope.h $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_builder.h $(SDK_DIR)/flow_sha256.h $(SDK_DIR)/flow_snf_ring0.h $(SDK_DIR)/flow_gram_walsh_ring0.h $(SDK_DIR)/flow_lat4_holonomy_ring0.h $(SDK_DIR)/flow_schema.h $(SDK_DIR)/flow_schema_emit.h $(SDK_DIR)/flow_ir_asm.h $(SDK_DIR)/flow_ir_emit.h || \
-		(echo "ERROR: host stdio.h or SEARU_H guard leaked into freestanding SDK header" >&2 && exit 1)
-	@! grep -En '#ifdef[[:space:]]+SEARU_H' $(SDK_DIR)/flow_ir_synth.h || \
-		(echo "ERROR: Order-dependent #ifdef SEARU_H guard leaked into sdk/flow_ir_synth.h!" >&2 && exit 1)
-	@! grep -Eiq '\b(Silicon|Quantum|Spatial|Market|TAIFEX|Sky130|Euv7|Sic800v|Flexbox|BeerLambert|Bloom|Hohfeld|Hume|Bilattice|Penumbra|straddle|posLots|netPnl|roundtripFriction|bidQ16|askQ16|maxQuote|kurtosis|contrast_ducking|GuardBatch|admitGuard)\b' $(CORE_DIR)/*.h $(SDK_DIR)/*.h $(SDK_DIR)/*.c || \
-		(echo "ERROR: Domain-specific or domain-laundered identifier leaked into FLOW C core/sdk!" >&2 && exit 1)
+	$(GATE0_ISOLATION_CHECKS)
 	@echo "=== [Gate 2/3 Zero-Lean] SEARU Self-Verify, Freestanding Schema (.fspec -> C17/WGSL/SMT2/Lean), FIR Asm (.fasm -> .fir -> synth -> C17/SMT2) ==="
 	@./$(BUILD_DIR)/flow --version | grep -q 'FLOW $(FLOW_VERSION)'
-	@./$(BUILD_DIR)/flow searu-verify
+	@./$(BUILD_DIR)/test_searu_verify
 	@mkdir -p $(BUILD_DIR)/ir_gate
 	@./$(BUILD_DIR)/flow schema check tests/synth_arena.fspec
 	@./$(BUILD_DIR)/flow schema check tests/synth_bundle.fspec
@@ -460,7 +408,7 @@ test-zero-lean: all ring0 oracle
 	@printf '#include "flow_ir_synth.h"\n#include "flow_ir_builder.h"\n#include "flow_ir_io.h"\n#include "flow_sha256_io.h"\n#include "flow_cert_linalg.h"\n#include "flow_snf_ring0.h"\n#include "flow_gram_walsh_ring0.h"\n#include "flow_lat4_holonomy_ring0.h"\n#include "flow_schema.h"\n#include "flow_schema_emit.h"\n#include "flow_ir_asm.h"\n#include "flow_ir_emit.h"\n#include "synth_arena_abi.h"\n#include "synth_bundle_abi.h"\n#include "synth_contract_abi.h"\nint sdk_cpp20_probe(void) { return (int)sizeof(synth_pkt_t) + (int)sizeof(synth_arena_t) + (int)sizeof(synth_bundle_abi_t) + (int)flow_contract_synth_transfer_pre_holds(10, 5, 5) + (int)sizeof(flow_ir_prog_t) + (int)sizeof(flow_ir_builder_ws_t) + (int)sizeof(flow_ir_synth_ws_t) + (int)sizeof(flow_sha256_ctx_t) + (int)sizeof(searu_mc_plan) + (int)sizeof(searu_mc_slp_plan) + (int)sizeof(searu_mc_slp_ws) + (int)sizeof(flow_arena_spec_t) + (int)sizeof(flow_bundle_spec_t) + (int)sizeof(flow_contract_spec_t) + (int)sizeof(flow_ir_asm_ctx_t) + (int)sizeof(flow_wire_rec4_t) + (int)sizeof(flow_gram_res_t) + (int)flow_lat4_flip(1U) + (int)flow_z4_cycle3(1U, 2U, 3U); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -iquote $(SDK_DIR) -I$(BUILD_DIR)/ir_gate -c - -o $(BUILD_DIR)/ir_gate/cpp_sdk_probe.o
 	@printf '#include "searu_mc_gf2.h"\nint mc_export_cpp20_probe(searu_mc_slp_plan *slp, const searu_mc_spec *spec, const searu_mc_plan *plan, searu_mc_slp_ws *ws);\nint mc_export_cpp20_probe(searu_mc_slp_plan *slp, const searu_mc_spec *spec, const searu_mc_plan *plan, searu_mc_slp_ws *ws) { return (int)searu_mc_optimize_xor_slp(slp, spec, plan, 1U, ws); }\n' | \
-		$(CXX) -x c++ -std=c++20 -DSEARU_EXPORT_MC_GF2=1 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -iquote $(SDK_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_mc_export_probe.o
+		$(CXX) -O2 -mgeneral-regs-only -x c++ -std=c++20 -DSEARU_EXPORT_MC_GF2=1 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -iquote $(SDK_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_mc_export_probe.o
 	@$(CC) $(SEARU_LIB_CFLAGS) -fno-jump-tables -mstack-probe-size=65536 -DIR_GATE_DIR=\"$(BUILD_DIR)/ir_gate\" -I$(CORE_DIR) -I$(SDK_DIR) -I$(BUILD_DIR)/ir_gate -c tests/ir_schema_gate.c -o $(BUILD_DIR)/ir_gate/ir_test.o
 	@! objdump -d $(BUILD_DIR)/ir_gate/ir_test.o | grep -Eq '[[:space:]](blr|br|udiv|sdiv)[[:space:]]' || (echo "ERROR: Forbidden br/blr/div in flow_ir!" >&2 && exit 1)
 	@$(CC) $(SEARU_LIB_CFLAGS) $(BUILD_DIR)/ir_gate/ir_test.o -o $(BUILD_DIR)/ir_gate/ir_test
@@ -480,7 +428,7 @@ test-lean: $(OLEAN_DIR)/Flow.olean core-lean test-zero-lean
 	@echo "=== [Opt-In Lean 4 Track] Layer Isolation, Atlas, Duality, leanchecker, Hash Parity ==="
 	@! grep -En 'IO\.|(:|→|->)[[:space:]]*IO\b|System\.FilePath|import Flow\.(Emit|Schema|Morphism|Canonical|SboxCertBundle|Sdk)' $(CORE_LEAN_SRCS) || \
 		(echo "ERROR: IO or SDK import leaked into core/lean/!" >&2 && exit 1)
-	@! grep -Eiq '\b(Silicon|Quantum|Spatial|Market|TAIFEX|Sky130|Euv7|Sic800v|Flexbox|BeerLambert|Bloom|Hohfeld|Hume|Bilattice|Penumbra|straddle|posLots|netPnl|roundtripFriction|bidQ16|askQ16|maxQuote|kurtosis|contrast_ducking|GuardBatch|admitGuard)\b' $(CORE_LEAN_SRCS) $(SDK_LEAN_SRCS) || \
+	@! grep -Eiq '(^|[^a-zA-Z0-9])(Silicon|Quantum|Spatial|Market|TAIFEX|Sky130|Euv7|Sic800v|Flexbox|BeerLambert|Bloom|Hohfeld|Hume|Bilattice|Penumbra|straddle|posLots|netPnl|roundtripFriction|bidQ16|askQ16|maxQuote|kurtosis|contrast_ducking|GuardBatch|admitGuard)([^a-zA-Z0-9]|$$)' $(CORE_LEAN_SRCS) $(SDK_LEAN_SRCS) || \
 		(echo "ERROR: Domain-specific or domain-laundered identifier leaked into FLOW Lean core/sdk!" >&2 && exit 1)
 	@mkdir -p $(BUILD_DIR)/capsules
 	@LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --run tests/atlas_gate.lean $(BUILD_DIR)/capsules
@@ -523,16 +471,13 @@ test-all: test-lean
 
 verify: test-lean
 
-fast-verify: all fast-lean core-test
-	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H|searu_mc|SEARU_MC' $(CORE_DIR)/*.h || \
-		(echo "ERROR: stdio, #ifdef SEARU_H, or MC synthesizer leaked into core/*.h!" >&2 && exit 1)
-	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H' $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_wire_pack.h $(SDK_DIR)/flow_data_envelope.h $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_builder.h $(SDK_DIR)/flow_sha256.h $(SDK_DIR)/flow_snf_ring0.h $(SDK_DIR)/flow_gram_walsh_ring0.h $(SDK_DIR)/flow_lat4_holonomy_ring0.h $(SDK_DIR)/flow_schema.h $(SDK_DIR)/flow_schema_emit.h $(SDK_DIR)/flow_ir_asm.h $(SDK_DIR)/flow_ir_emit.h || \
-		(echo "ERROR: host stdio.h or SEARU_H guard leaked into freestanding SDK header" >&2 && exit 1)
+fast-verify: all fast-lean core-test $(BUILD_DIR)/test_searu_verify
+	$(GATE0_ISOLATION_CHECKS)
 	@! grep -En 'IO\.|(:|→|->)[[:space:]]*IO\b|System\.FilePath|import Flow\.(Emit|Schema|Morphism|Canonical|SboxCertBundle|Sdk)' $(CORE_LEAN_SRCS) || \
 		(echo "ERROR: IO or SDK import leaked into core/lean/!" >&2 && exit 1)
 	@awk 'index($$0,"sorry") && !index($$0,"sorryAx") {print "ERROR: sorry found in " FILENAME " at line " NR > "/dev/stderr"; bad=1} END {exit bad}' $(ALL_LEAN_SRCS)
 	@./$(BUILD_DIR)/flow --version | grep -q 'FLOW $(FLOW_VERSION)'
-	@./$(BUILD_DIR)/flow searu-verify
+	@./$(BUILD_DIR)/test_searu_verify
 	@echo "================================================================================"
 	@echo "   ALL FLOW v$(FLOW_VERSION) INCREMENTAL FAST-VERIFY GATES PASSED"
 	@echo "================================================================================"
@@ -552,6 +497,9 @@ install: $(ALL_DEPS)
 	install -m 644 $(CORE_DIR)/flow_schema_rt.h $(DESTDIR)$(PREFIX)/include/flow/core/flow_schema_rt.h
 	install -m 644 $(CORE_DIR)/flow_arena_common.h $(DESTDIR)$(PREFIX)/include/flow/core/flow_arena_common.h
 	install -m 644 $(CORE_DIR)/searu.h $(DESTDIR)$(PREFIX)/include/flow/core/searu.h
+	install -m 644 $(CORE_DIR)/core_ring0.h $(DESTDIR)$(PREFIX)/include/flow/core/core_ring0.h
+	install -m 644 $(CORE_DIR)/core_inline.h $(DESTDIR)$(PREFIX)/include/flow/core/core_inline.h
+	install -m 644 $(SDK_DIR)/flow_prim.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_prim.h
 	install -m 644 $(SDK_DIR)/flow_ir_wire.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_ir_wire.h
 	install -m 644 $(SDK_DIR)/flow_wire_pack.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_wire_pack.h
 	install -m 644 $(SDK_DIR)/flow_data_envelope.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_data_envelope.h
@@ -573,11 +521,17 @@ install: $(ALL_DEPS)
 	install -m 644 $(SDK_DIR)/flow_ir_emit.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_ir_emit.h
 	install -m 644 $(BUILD_DIR)/libsearu.a $(DESTDIR)$(PREFIX)/lib/flow/libsearu.a
 	install -m 644 $(BUILD_DIR)/libflow_sdk.a $(DESTDIR)$(PREFIX)/lib/flow/libflow_sdk.a
+	install -m 644 $(BUILD_DIR)/libflow_core.a $(DESTDIR)$(PREFIX)/lib/flow/libflow_core.a
 	if [ -f $(OLEAN_DIR)/Flow.olean ]; then \
 		install -m 644 $(SDK_LEAN_DIR)/Flow.lean $(DESTDIR)$(PREFIX)/lib/flow/Flow.lean && \
 		install -m 644 $(OLEAN_DIR)/Flow.olean $(DESTDIR)$(PREFIX)/lib/flow/Flow.olean && \
 		install -m 644 $(CORE_LEAN_SRCS) $(SDK_LEAN_SRCS) $(DESTDIR)$(PREFIX)/lib/flow/Flow/ && \
 		install -m 644 $(OLEAN_DIR)/Flow/*.olean $(DESTDIR)$(PREFIX)/lib/flow/Flow/; \
+	fi
+	if [ -f $(OLEAN_DIR)/Core/CoreSoundness.olean ]; then \
+		mkdir -p $(DESTDIR)$(PREFIX)/lib/flow/Core && \
+		install -m 644 $(CORE_LEAN_DIR)/Core/CoreSoundness.lean $(DESTDIR)$(PREFIX)/lib/flow/Core/CoreSoundness.lean && \
+		install -m 644 $(OLEAN_DIR)/Core/CoreSoundness.olean $(DESTDIR)$(PREFIX)/lib/flow/Core/CoreSoundness.olean; \
 	fi
 
 uninstall:

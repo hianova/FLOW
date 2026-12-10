@@ -3,7 +3,7 @@
 Independent Reference Oracle & Torture Suite for nature/Core.
 
 Independently implements:
-1. Pillar 1: Belnap B4 bilattice laws & Hohfeld Klein-V4 involution algebra.
+1. Pillar 1: Belnap B4 bilattice laws & Klein-V4 involution algebra.
 2. Pillar 2: Cech Z4/V4 1-cochain holonomy & simplicial boundary nilpotence (d1 * d2 = 0).
 3. Pillar 3: Quotient DAG passthrough collapse, 6-bit lifecycle mask preservation,
    FLWA 40B/16B encoding (zlib.crc32), and SHA-256 digest (hashlib.sha256).
@@ -73,7 +73,7 @@ def run_cli_json(subcmd: str) -> dict:
 
 
 def verify_pillar1_pillar2_algebra() -> None:
-    # Belnap B4 truth/knowledge lattice + Hohfeld Klein-V4 algebraic laws
+    # Belnap B4 truth/knowledge lattice + Klein-V4 algebraic laws
     b4 = (0, 1, 2, 3)
 
     def tmeet(a: int, b: int) -> int:
@@ -92,13 +92,13 @@ def verify_pillar1_pillar2_algebra() -> None:
             check(tjoin(a, b) == tjoin(b, a), "B4 tjoin commutativity failed")
             check(neg(tmeet(a, b)) == tjoin(neg(a), neg(b)), "B4 De Morgan failed")
 
-    # Hohfeld Klein-V4
+    # Klein-V4 two-square involutions
     for r in range(8):
         corr = r ^ 1
         opp = r ^ 2
         dual = r ^ 3
-        check((corr ^ 1) == r and (opp ^ 2) == r and (dual ^ 3) == r, "Hohfeld involution failed")
-        check((corr ^ 2) == dual, "Hohfeld Klein-V4 composition failed")
+        check((corr ^ 1) == r and (opp ^ 2) == r and (dual ^ 3) == r, "Klein-V4 involution failed")
+        check((corr ^ 2) == dual, "Klein-V4 composition failed")
 
     # Z4 & V4 coboundary gauge invariance
     z4_cob = 0

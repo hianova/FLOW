@@ -828,7 +828,9 @@ FLOW_FORCE_INL uint64_t searu_eval_bilevel_2jet(uint64_t bits, const uint64_t ba
     uint32_t conv = (uint32_t)(st[6] & (uint64_t)FLOW_STATUS_CONVERGED);
 
     uint64_t res_mag = flow_abs_i64(j0_post);
-    uint64_t x_gap = flow_abs_i64(x_post - target_x_q16);
+    uint64_t x_gap = (x_post >= target_x_q16)
+                         ? ((uint64_t)x_post - (uint64_t)target_x_q16)
+                         : ((uint64_t)target_x_q16 - (uint64_t)x_post);
     uint64_t barrier_pen = (conv == 0U) ? (UINT64_C(1) << 20U) : UINT64_C(0);
 
     /* 2-Jet + Implicit-Root Frustration Compass:
@@ -836,12 +838,14 @@ FLOW_FORCE_INL uint64_t searu_eval_bilevel_2jet(uint64_t bits, const uint64_t ba
      * - Phase 2 (j0_post == 0, converged root): Implicit Function Theorem sign (target_x - x_post)
      *   steers 2-opt swaps along the root manifold straight onto target_x_q16. */
     uint64_t f_bits = UINT64_C(0);
-    int64_t signed_err = (j0_post != INT64_C(0)) ? j0_post : (x_post - target_x_q16);
-    if (signed_err != INT64_C(0)) {
+    int err_sign = (j0_post != INT64_C(0))
+                       ? ((j0_post > INT64_C(0)) ? 1 : -1)
+                       : ((x_post > target_x_q16) ? 1 : ((x_post < target_x_q16) ? -1 : 0));
+    if (err_sign != 0) {
         for (uint32_t i = 0U; i < num_terms; ++i) {
             bool on = (((bits >> i) & UINT64_C(1)) != UINT64_C(0));
-            bool helps = (signed_err > 0) ? (on ? (terms[i].db0_q16 > 0) : (terms[i].db0_q16 < 0))
-                                          : (on ? (terms[i].db0_q16 < 0) : (terms[i].db0_q16 > 0));
+            bool helps = (err_sign > 0) ? (on ? (terms[i].db0_q16 > 0) : (terms[i].db0_q16 < 0))
+                                        : (on ? (terms[i].db0_q16 < 0) : (terms[i].db0_q16 > 0));
             if (helps) {
                 f_bits |= UINT64_C(1) << i;
             }
