@@ -20,7 +20,6 @@ sdk/    Layer 1 C17/WGSL/SMT2/Lean ABI/IR/Wire Toolchain & Fleet Utilities
         └─ sdk/lean/{Flow.lean, Flow/*.lean} (Emit, Schema, Morphism, Canonical, SboxCertBundle)
 
 tools/  flow_self_opt.c (Offline 0-ULP Horner & SEARU hyperparameter synthesis via `make self-opt`)
-        flow_sabotage_runner.py (Shared multi-repo gate-6 mutant verification harness)
 
 tests/  test_core_ring0.c, core_cli.c, test_searu_verify.c, test_searu_mc_sbox.c,
         test_domain_cli.c, ir_schema_gate.{c,lean}, atlas_gate.lean
