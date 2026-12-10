@@ -9,6 +9,7 @@ endif
 LEAN ?= false
 LEAN_BIN ?= $(if $(filter true false,$(LEAN)),lean,$(if $(LEAN),$(LEAN),lean))
 LEANCHECKER ?= leanchecker
+AUDITOR_BIN ?= $(shell command -v auditor 2>/dev/null || echo $(HOME)/.local/bin/auditor)
 PREFIX ?= /usr/local
 JOBS ?= 4
 
@@ -53,7 +54,7 @@ ifeq ($(LEAN),true)
 ALL_DEPS += $(OLEAN_DIR)/Flow.olean $(OLEAN_DIR)/Core/CoreSoundness.olean
 endif
 
-.PHONY: all lean fast-lean core-lean core-test ring0 oracle self-opt test test-zero-lean test-lean test-all verify fast-verify install uninstall clean
+.PHONY: all lean fast-lean core-lean core-test ring0 oracle self-opt bug-check test test-zero-lean test-lean test-all verify fast-verify install uninstall clean
 
 all: $(ALL_DEPS)
 
@@ -420,9 +421,22 @@ test-zero-lean: all ring0 oracle $(BUILD_DIR)/test_searu_verify
 	@$(CC) $(CFLAGS) -Wconversion -DDOMAIN_CLI_TEST_DIR=\"$(BUILD_DIR)/ir_gate\" -iquote $(SDK_DIR) tests/test_domain_cli.c -o $(BUILD_DIR)/ir_gate/test_domain_cli
 	@$(BUILD_DIR)/ir_gate/test_domain_cli
 	@$(MAKE) core-test
+	@if [ -x "$(AUDITOR_BIN)" ]; then $(MAKE) bug-check; else echo "  [Auditor-Bug] auditor not found, skipped"; fi
 	@echo "================================================================================"
 	@echo "   ALL FLOW v$(FLOW_VERSION) ZERO-LEAN VERIFICATION GATES PASSED"
 	@echo "================================================================================"
+
+bug-check:
+	@test -x "$(AUDITOR_BIN)" || (echo "ERROR: auditor not found at $(AUDITOR_BIN)" >&2 && exit 1)
+	@for f in $(CORE_DIR)/core_envelope.c $(CORE_DIR)/core_wal.c $(CORE_DIR)/core_lattice.c $(CORE_DIR)/core_topology.c; do \
+		out="$$("$(AUDITOR_BIN)" bug --check-nsw --strict -I$(CORE_DIR) -I$(SDK_DIR) "$$f")" || exit 1; \
+		printf '%s\n' "$$out" | grep -Eq 'compiled=1 skipped=0 .* findings=0$$' || (echo "ERROR: Auditor NSW check failed on $$f: $$out" >&2 && exit 1); \
+	done
+	@for f in $(SDK_DIR)/flow_cli.c tools/flow_self_opt.c tests/test_searu_verify.c; do \
+		out="$$("$(AUDITOR_BIN)" bug --check-nsw --strict -DSEARU_EXPORT_RING0=1 -DSEARU_EXPORT_SOLVERS=1 -I$(CORE_DIR) -I$(SDK_DIR) "$$f")" || exit 1; \
+		printf '%s\n' "$$out" | grep -Eq 'compiled=1 skipped=0 .* findings=0$$' || (echo "ERROR: Auditor NSW check failed on $$f: $$out" >&2 && exit 1); \
+	done
+	@echo "  [Auditor-Bug] 7/7 Layer-0/1 C files passed --check-nsw --strict (findings=0)"
 
 test-lean: $(OLEAN_DIR)/Flow.olean core-lean test-zero-lean
 	@echo "=== [Opt-In Lean 4 Track] Layer Isolation, Atlas, Duality, leanchecker, Hash Parity ==="
