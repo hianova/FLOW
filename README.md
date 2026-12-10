@@ -13,15 +13,14 @@ core/   Layer 0 Freestanding Pure-GPR 64B Arithmetic, SEARU & Core Pillars (no l
 sdk/    Layer 1 C17/WGSL/SMT2/Lean ABI/IR/Wire Toolchain & Fleet Utilities
         ├─ flow_schema.h + flow_schema_emit.h (C17/C++20 0-memcpy ABI, WGSL, Z3 QF_LIA, Lean)
         ├─ flow_ir*.h + flow_wire_pack.h + flow_data_envelope.h ("FIR1"/"FIR2" & "FLWA" codecs)
-        ├─ searu_mc_gf2.h + flow_ir_synth.h (Depth-bounded MC & Paar XOR-SLP optimizer -> libflow_sdk.a)
         ├─ flow_sha256*.h, flow_prim.h, flow_cert_linalg.h, flow_*_ring0.h (`flow_unitary_ring0.h` Z[i]/Z[ω]/FWHT), flow_domain_cli.h
         ├─ flow_cli.c -> build/flow (Pure-C17 zero-heap CLI)
         ├─ flow_ingest.py (Shared FLWA 40B Python encoder/decoder)
-        └─ sdk/lean/{Flow.lean, Flow/*.lean} (Emit, Schema, Morphism, Canonical, SboxCertBundle)
+        └─ sdk/lean/{Flow.lean, Flow/*.lean} (Emit, Schema, Morphism, Canonical)
 
 tools/  flow_self_opt.c (Offline 0-ULP Horner & SEARU hyperparameter synthesis via `make self-opt`)
 
-tests/  test_core_ring0.c, core_cli.c, test_searu_verify.c, test_searu_mc_sbox.c,
+tests/  test_core_ring0.c, core_cli.c, test_searu_verify.c,
         test_domain_cli.c, ir_schema_gate.{c,lean}, atlas_gate.lean
 ```
 
@@ -30,7 +29,7 @@ tests/  test_core_ring0.c, core_cli.c, test_searu_verify.c, test_searu_mc_sbox.c
 ### Zero-Lean Default Build (CI Primary Track)
 
 ```sh
-make all LEAN=false        # Compiles libsearu.a, libflow_sdk.a, libflow_core.a, build/flow, core_cli, test_core_ring0
+make all LEAN=false        # Compiles libsearu.a, libflow_core.a, build/flow, core_cli, test_core_ring0
 make test LEAN=false       # Runs Gate 0-5 (Ring-0 nm/objdump, core/flow oracles, test_searu_verify, schema, FIR/Z3)
 ```
 
@@ -54,5 +53,4 @@ make self-opt              # Builds build/flow_self_opt and regenerates core/flo
 - `flow fir equiv <a.fir> <b.fir> <out.smt2>` — Generate formal `QF_BV` miter proof (`z3 <out.smt2>` prints `unsat` iff bit-exact across all inputs).
 - `flow fir pack <in.fir> <out.fir2>` / `flow fir unpack <in.fir2> <out.fir>` — Freestanding zero-heap `"FIR1"` ↔ `"FIR2"` canonical varint compression.
 - `flow arena pack <in.bin> <out.flwa>` / `flow arena unpack <in.flwa> <out.bin>` — Freestanding `"FLWA"` sparse 64B cell arena codec.
-- `flow fir-synth <in.fir> <out.fir> [--name <mod>] [--max-depth <D>] [--max-and <K>]` — SEARU GF(2)/AIG circuit optimization.
 - `flow verify <bundle.flow>` / `flow run <bundle.flow>` — Bundle verification & stdin streaming atlas execution.

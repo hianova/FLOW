@@ -25,48 +25,6 @@ static uint8_t g_buf[FLOW_IR_MAX_FILE_BYTES];
 static uint8_t g_raw[SYNTH_BUNDLE_ABI_BUNDLE_BYTES];
 static flow_cell g_arena[SYNTH_BUNDLE_ABI_CHART_COUNT];
 
-static int check_synth_equiv(const char *spec_p, const char *opt_p, uint32_t max_mb,
-                             uint32_t max_md) {
-    if (!flow_ir_load_file(&g_p, spec_p, g_buf, sizeof(g_buf))) {
-        return 1;
-    }
-    if (!flow_ir_load_file(&g_q, opt_p, g_buf, sizeof(g_buf))) {
-        return 2;
-    }
-    flow_ir_dag_stats_t st;
-    if (!flow_ir_analyze_dag(&g_q, &st)) {
-        return 3;
-    }
-    if (st.mult_bits > max_mb || st.mult_depth > max_md || st.non_affine_ops != st.mult_bits) {
-        fprintf(stderr, "SYNTH BOUND FAIL %s: mb=%u (<=%u) md=%u (<=%u) nao=%u\n", opt_p,
-                st.mult_bits, max_mb, st.mult_depth, max_md, st.non_affine_ops);
-        return 4;
-    }
-    uint32_t tot = 0U;
-    for (uint32_t i = 0U; i < g_p.num_inputs; ++i) {
-        tot += g_p.vals[i].width;
-    }
-    uint32_t ns = (1U << tot);
-    for (uint32_t s = 0U; s < ns; ++s) {
-        uint64_t inv[FLOW_IR_MAX_IO] = {0};
-        uint64_t o1[FLOW_IR_MAX_IO] = {0};
-        uint64_t o2[FLOW_IR_MAX_IO] = {0};
-        uint32_t sh = 0U;
-        for (uint32_t i = 0U; i < g_p.num_inputs; ++i) {
-            uint16_t w = g_p.vals[i].width;
-            inv[i] = ((uint64_t)s >> sh) & flow_ir_mask_u64(w);
-            sh += w;
-        }
-        if (!flow_ir_eval_u64(&g_p, inv, o1) || !flow_ir_eval_u64(&g_q, inv, o2)) {
-            return 5;
-        }
-        if (o1[0] != o2[0]) {
-            return 6;
-        }
-    }
-    return 0;
-}
-
 static void init_min_valid_prog(flow_ir_prog_t *p) {
     flow_ir_wire_zero(p, sizeof(*p));
     flow_ir_wire_write_name24((uint8_t *)p->name, "neg_probe");
@@ -251,7 +209,7 @@ static int check_fir2_pack_one(const char *path, bool require_4x_shrink) {
 }
 
 static int check_fir2_pack_cases(void) {
-    if (check_fir2_pack_one(IR_GATE_DIR "/synth_quad_a32.fir", true) != 0) {
+    if (check_fir2_pack_one(IR_GATE_DIR "/synth_quad_inv.fir", true) != 0) {
         return 1;
     }
     if (check_fir2_pack_one(IR_GATE_DIR "/synth_lut5.fir", false) != 0) {
@@ -425,30 +383,6 @@ int main(void) {
     if (!flow_ir_load_file(&g_q, IR_GATE_DIR "/rt.fir", g_buf, sizeof(g_buf)) ||
         g_q.fnv1a != g_p.fnv1a) {
         return 17;
-    }
-    if (check_synth_equiv(IR_GATE_DIR "/synth_mul4.fir", IR_GATE_DIR "/synth_mul4_opt.fir", 9U,
-                          1U) != 0) {
-        return 18;
-    }
-    if (check_synth_equiv(IR_GATE_DIR "/synth_inv4.fir", IR_GATE_DIR "/synth_inv4_a5.fir", 5U,
-                          3U) != 0) {
-        return 19;
-    }
-    if (check_synth_equiv(IR_GATE_DIR "/synth_inv4.fir", IR_GATE_DIR "/synth_inv4_d2.fir", 6U,
-                          2U) != 0) {
-        return 20;
-    }
-    if (check_synth_equiv(IR_GATE_DIR "/synth_lut5.fir", IR_GATE_DIR "/synth_lut5_opt.fir", 5U,
-                          1U) != 0) {
-        return 21;
-    }
-    if (check_synth_equiv(IR_GATE_DIR "/synth_quad_inv.fir", IR_GATE_DIR "/synth_quad_a32.fir", 32U,
-                          5U) != 0) {
-        return 22;
-    }
-    if (check_synth_equiv(IR_GATE_DIR "/synth_quad_inv.fir", IR_GATE_DIR "/synth_quad_d4.fir", 33U,
-                          4U) != 0) {
-        return 23;
     }
 
     /* Check 24: Extreme signed-value round-trips without <string.h> / memcpy */

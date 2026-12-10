@@ -6,11 +6,9 @@
     - `Flow.Schema`    : Full-512-bit C17/WGSL ABI generator + `stdHeader64`
     - `Flow.Morphism`       : QTT resource-typed (`linear` | `cartesian`) SSA `.fir` builder
     - `Flow.Canonical`      : Shared algebraic `.linear` morphisms for scalar/lattice/unitary projection
-    - `Flow.SboxCertBundle` : Exact 4-bit S-box MC=4 circuit certificates
 -/
 import Flow.Math
 import Flow.Emit
 import Flow.Schema
 import Flow.Morphism
 import Flow.Canonical
-import Flow.SboxCertBundle
