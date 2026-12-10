@@ -122,7 +122,7 @@ static int cmd_searu_verify(void) {
         return 1;
     }
 
-    /* 2. NP-Complete Phase-Transition 50-Var / 218-Clause 3-SAT & KanLock Syllogism */
+    /* 2. Hard Phase-Transition 50-Var / 218-Clause 3-SAT & KanLock Syllogism */
     const uint64_t witness_w0 = UINT64_C(0x0002B75CA96D3E51); /* 50-bit hidden backbone */
     uint32_t clauses[218];
     uint64_t gen_rng = UINT64_C(0xC0FFEE123456789D);
