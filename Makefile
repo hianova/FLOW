@@ -46,19 +46,19 @@ SDK_OLEANS := $(patsubst %,$(OLEAN_DIR)/Flow/%.olean,$(SDK_LEAN_NAMES))
 FLOW_SUB_OLEANS := $(CORE_OLEANS) $(SDK_OLEANS)
 CORE_LEAN_CHECKS := $(patsubst %,$(OLEAN_DIR)/Flow/%.checked,$(CORE_LEAN_NAMES))
 SDK_LEAN_CHECKS := $(patsubst %,$(OLEAN_DIR)/Flow/%.checked,$(SDK_LEAN_NAMES))
-FLOW_CHECKS := $(CORE_LEAN_CHECKS) $(SDK_LEAN_CHECKS) $(OLEAN_DIR)/Flow.checked $(OLEAN_DIR)/Core/CoreSoundness.checked
+FLOW_CHECKS := $(CORE_LEAN_CHECKS) $(SDK_LEAN_CHECKS) $(OLEAN_DIR)/Flow.checked
 
 .DEFAULT_GOAL := all
-ALL_DEPS := $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/libflow_core.a $(BUILD_DIR)/flow $(BUILD_DIR)/core_cli $(BUILD_DIR)/test_core_ring0
+ALL_DEPS := $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/flow
 ifeq ($(LEAN),true)
-ALL_DEPS += $(OLEAN_DIR)/Flow.olean $(OLEAN_DIR)/Core/CoreSoundness.olean
+ALL_DEPS += $(OLEAN_DIR)/Flow.olean
 endif
 
-.PHONY: all lean fast-lean core-lean core-test ring0 oracle self-opt bug-check test test-zero-lean test-lean test-all verify fast-verify install uninstall clean
+.PHONY: all lean fast-lean ring0 oracle self-opt bug-check test test-zero-lean test-lean test-all verify fast-verify install uninstall clean
 
 all: $(ALL_DEPS)
 
-lean: $(OLEAN_DIR)/Flow.olean $(OLEAN_DIR)/Core/CoreSoundness.olean
+lean: $(OLEAN_DIR)/Flow.olean
 
 $(OLEAN_DIR)/Flow/%.checked: $(OLEAN_DIR)/Flow/%.olean
 	LEAN_PATH=$(OLEAN_DIR) $(LEANCHECKER) Flow.$* && touch $@
@@ -66,11 +66,8 @@ $(OLEAN_DIR)/Flow/%.checked: $(OLEAN_DIR)/Flow/%.olean
 $(OLEAN_DIR)/Flow.checked: $(OLEAN_DIR)/Flow.olean
 	LEAN_PATH=$(OLEAN_DIR) $(LEANCHECKER) Flow && touch $@
 
-$(OLEAN_DIR)/Core/CoreSoundness.checked: $(OLEAN_DIR)/Core/CoreSoundness.olean
-	LEAN_PATH=$(OLEAN_DIR) $(LEANCHECKER) Core.CoreSoundness && touch $@
-
 fast-lean: $(FLOW_CHECKS)
-	@echo "  [Fast-Lean] All 15 Flow + CoreSoundness modules leanchecker verified (incremental)"
+	@echo "  [Fast-Lean] All 14 Flow modules leanchecker verified (incremental)"
 
 $(BUILD_DIR):
 	@mkdir -p $(BUILD_DIR)
@@ -124,12 +121,6 @@ $(OLEAN_DIR)/Flow/Sdk.olean: $(SDK_LEAN_DIR)/Flow/Sdk.lean $(OLEAN_DIR)/Flow/Mat
 $(OLEAN_DIR)/Flow.olean: $(SDK_LEAN_DIR)/Flow.lean $(OLEAN_DIR)/Flow/Sdk.olean $(FLOW_SUB_OLEANS) | $(OLEAN_DIR)/Flow
 	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(SDK_LEAN_DIR) -o $@ $<
 
-$(OLEAN_DIR)/Core:
-	@mkdir -p $(OLEAN_DIR)/Core
-
-$(OLEAN_DIR)/Core/CoreSoundness.olean: $(CORE_LEAN_DIR)/Core/CoreSoundness.lean | $(OLEAN_DIR)/Core
-	$(LEAN_BIN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
-
 # --- Layer 0 C Ring-0 Objects (`-Icore` only; ZERO `-Isdk`) ---
 
 define CHECK_RING0_PURE_GPR
@@ -160,7 +151,7 @@ define GATE0_ISOLATION_CHECKS
 		(echo "ERROR: stdio, #ifdef SEARU_H, or MC synthesizer leaked into core/*.h!" >&2 && exit 1)
 	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H' $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_wire_pack.h $(SDK_DIR)/flow_data_envelope.h $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_builder.h $(SDK_DIR)/flow_sha256.h $(SDK_DIR)/flow_snf_ring0.h $(SDK_DIR)/flow_gram_walsh_ring0.h $(SDK_DIR)/flow_lat4_holonomy_ring0.h $(SDK_DIR)/flow_unitary_ring0.h $(SDK_DIR)/flow_schema.h $(SDK_DIR)/flow_schema_emit.h $(SDK_DIR)/flow_ir_asm.h $(SDK_DIR)/flow_ir_emit.h || \
 		(echo "ERROR: host stdio.h or SEARU_H guard leaked into freestanding SDK header" >&2 && exit 1)
-	@! grep -Eiq '(^|[^a-zA-Z0-9])(Silicon|Quantum|Spatial|Market|TAIFEX|Sky130|Euv7|Sic800v|Flexbox|BeerLambert|Bloom|Hohfeld|Hume|Bilattice|Penumbra|straddle|posLots|netPnl|roundtripFriction|bidQ16|askQ16|maxQuote|kurtosis|contrast_ducking|GuardBatch|admitGuard)([^a-zA-Z0-9]|$$)' $(CORE_DIR)/*.h $(CORE_DIR)/*.c $(SDK_DIR)/*.h $(SDK_DIR)/*.c || \
+	@! grep -Eiq '(^|[^a-zA-Z0-9])(Silicon|Quantum|Spatial|Market|TAIFEX|Sky130|Euv7|Sic800v|Flexbox|BeerLambert|Bloom|Hohfeld|Hume|Bilattice|Penumbra|straddle|posLots|netPnl|roundtripFriction|bidQ16|askQ16|maxQuote|kurtosis|contrast_ducking|GuardBatch|admitGuard)([^a-zA-Z0-9]|$$)' $(CORE_DIR)/*.h $(SDK_DIR)/*.h $(SDK_DIR)/*.c || \
 		(echo "ERROR: Domain-specific or domain-laundered identifier leaked into FLOW C core/sdk!" >&2 && exit 1)
 endef
 
@@ -247,26 +238,7 @@ $(BUILD_DIR)/flow_unitary_ring0.o: $(SDK_DIR)/flow_unitary_ring0.h | $(BUILD_DIR
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(SDK_DIR) -x c -c - -o $@
 	$(call CHECK_RING0_PURE_GPR,$@)
 
-CORE_RING0_OBJS := $(BUILD_DIR)/core_lattice_ring0.o $(BUILD_DIR)/core_topology_ring0.o \
-                  $(BUILD_DIR)/core_envelope_ring0.o $(BUILD_DIR)/core_wal_ring0.o
-
-$(BUILD_DIR)/core_%_ring0.o: $(CORE_DIR)/core_%.c $(CORE_DIR)/core_ring0.h $(CORE_DIR)/core_inline.h | $(BUILD_DIR)
-	$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -Wconversion -I$(CORE_DIR) -c $< -o $@
-	$(call CHECK_RING0_PURE_GPR,$@)
-
-$(BUILD_DIR)/libflow_core.a: $(CORE_RING0_OBJS)
-	rm -f $@
-	ar rcs $@ $(CORE_RING0_OBJS)
-	@! nm -u $@ | grep -Eq '(^|[^A-Za-z0-9_])(_?malloc|_?calloc|_?realloc|_?free|_?strtod|_?strtof|_?atof|__u?divti3|__u?modti3)(@|$$)' || \
-		(echo "ERROR: Forbidden runtime/heap/float symbol in libflow_core.a!" && nm -u $@ && exit 1)
-
-$(BUILD_DIR)/core_cli: tests/core_cli.c $(BUILD_DIR)/libflow_core.a $(CORE_DIR)/core_ring0.h | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -Wconversion -I$(CORE_DIR) tests/core_cli.c $(BUILD_DIR)/libflow_core.a -o $@
-
-$(BUILD_DIR)/test_core_ring0: tests/test_core_ring0.c $(BUILD_DIR)/libflow_core.a $(CORE_DIR)/core_ring0.h | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -Wconversion -I$(CORE_DIR) tests/test_core_ring0.c $(BUILD_DIR)/libflow_core.a -o $@
-
-ring0: $(BUILD_DIR)/flow_ring0.o $(BUILD_DIR)/searu_ring0.o $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/libflow_core.a $(BUILD_DIR)/flow_cholesky_sdd_ring0.o $(BUILD_DIR)/flow_ir_wire_ring0.o $(BUILD_DIR)/flow_wire_pack_ring0.o $(BUILD_DIR)/flow_data_envelope_ring0.o $(BUILD_DIR)/flow_ir_ring0.o $(BUILD_DIR)/flow_ir_builder_ring0.o $(BUILD_DIR)/flow_sha256_ring0.o $(BUILD_DIR)/flow_schema_ring0.o $(BUILD_DIR)/flow_ir_asm_ring0.o $(BUILD_DIR)/flow_snf_ring0.o $(BUILD_DIR)/flow_gram_walsh_ring0.o $(BUILD_DIR)/flow_lat4_holonomy_ring0.o $(BUILD_DIR)/flow_unitary_ring0.o
+ring0: $(BUILD_DIR)/flow_ring0.o $(BUILD_DIR)/searu_ring0.o $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/flow_cholesky_sdd_ring0.o $(BUILD_DIR)/flow_ir_wire_ring0.o $(BUILD_DIR)/flow_wire_pack_ring0.o $(BUILD_DIR)/flow_data_envelope_ring0.o $(BUILD_DIR)/flow_ir_ring0.o $(BUILD_DIR)/flow_ir_builder_ring0.o $(BUILD_DIR)/flow_sha256_ring0.o $(BUILD_DIR)/flow_schema_ring0.o $(BUILD_DIR)/flow_ir_asm_ring0.o $(BUILD_DIR)/flow_snf_ring0.o $(BUILD_DIR)/flow_gram_walsh_ring0.o $(BUILD_DIR)/flow_lat4_holonomy_ring0.o $(BUILD_DIR)/flow_unitary_ring0.o
 	@rm -rf $(BUILD_DIR)/no_opt_probe && mkdir -p $(BUILD_DIR)/no_opt_probe && cp $(CORE_DIR)/flow.h $(BUILD_DIR)/no_opt_probe/
 	@if (cd $(BUILD_DIR)/no_opt_probe && printf '#include "flow.h"\n' | $(CC) -std=c17 -I. -x c -fsyntax-only - 2>/dev/null); then rm -rf $(BUILD_DIR)/no_opt_probe; echo "ERROR: flow.h silently compiled without flow_opt_params.h!" >&2; exit 1; fi
 	@rm -rf $(BUILD_DIR)/no_opt_probe
@@ -291,22 +263,9 @@ self-opt: $(BUILD_DIR)/flow_self_opt
 	./$(BUILD_DIR)/flow_self_opt $(CORE_DIR)/flow_opt_params.h
 	$(MAKE) test
 
-oracle: $(BUILD_DIR)/flow $(BUILD_DIR)/core_cli
-	@echo "=== [Gate 4] External Oracle Verification (FLWA Data-Envelope + Wire Pack + Core Primitives) ==="
+oracle: $(BUILD_DIR)/flow
+	@echo "=== [Gate 4] External Oracle Verification (FLWA Data-Envelope + Wire Pack) ==="
 	@CC="$(CC)" CXX="$(CXX)" python3 oracles/verify_flow_oracle.py
-	@python3 oracles/verify_core_oracle.py
-
-core-test: $(BUILD_DIR)/test_core_ring0 $(BUILD_DIR)/core_cli
-	@./$(BUILD_DIR)/test_core_ring0
-	@./$(BUILD_DIR)/core_cli selftest
-	@./$(BUILD_DIR)/core_cli wal-demo
-	@./$(BUILD_DIR)/core_cli dag-demo
-
-core-lean: $(OLEAN_DIR)/Core/CoreSoundness.olean
-	@LEAN_PATH=$(OLEAN_DIR) $(LEANCHECKER) Core.CoreSoundness
-	@! grep -Eq '\b(sorry|axiom|native_decide)\b' $(CORE_LEAN_DIR)/Core/CoreSoundness.lean || \
-		(echo "ERROR: proof hole detected in CoreSoundness.lean!" >&2 && exit 1)
-	@echo "  [Core-Lean] Core.CoreSoundness leanchecker PASS (0 sorry/axiom/native_decide)"
 
 test-zero-lean: all ring0 oracle $(BUILD_DIR)/test_searu_verify
 	@echo "=== [Gate 0] Strict Layer Isolation (core vs sdk) & Anti-Domain-Laundering Gate ==="
@@ -377,7 +336,7 @@ test-zero-lean: all ring0 oracle $(BUILD_DIR)/test_searu_verify
 	else \
 		echo "  [Z3 SMT2] z3 not found on PATH, skipped"; \
 	fi
-	@printf '#include "flow.h"\n#include "flow_cholesky_sdd.h"\n#include "flow_schema_rt.h"\n#include "flow_arena_common.h"\n#include "searu.h"\n#include "core_ring0.h"\n#include "core_inline.h"\nint core_cpp20_probe(void) { flow_cell c; flow_arena_cell_zero(c); return (int)sizeof(flow_cell) + (int)sizeof(flow_arena_cert_cell_t) + (int)sizeof(searu_result) + (int)flow_schema__u16_to_i16(1U) + (int)core_inline_b4_neg(CORE_B4_T) + (int)sizeof(core_wal_ledger_t); }\n' | \
+	@printf '#include "flow.h"\n#include "flow_cholesky_sdd.h"\n#include "flow_schema_rt.h"\n#include "flow_arena_common.h"\n#include "searu.h"\nint core_cpp20_probe(void) { flow_cell c; flow_arena_cell_zero(c); return (int)sizeof(flow_cell) + (int)sizeof(flow_arena_cert_cell_t) + (int)sizeof(searu_result) + (int)flow_schema__u16_to_i16(1U); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_core_probe.o
 	@printf '#include "flow_domain_cli.h"\nint cli_c17_probe(void);\nint cli_c17_probe(void) { int64_t v = 0; uint8_t b[2] = {0x0AU, 0xFFU}; char hex[5]; flow_cli_format_hex(b, 2U, hex); (void)flow_cli_write_file_bytes("", b, 0U); (void)flow_cli_write_file_atomic_backup("", b, 0U, NULL); (void)flow_cli_restore_file_backup("", ""); return (flow_cli_parse_i64("42", &v) && hex[0] == '\''0'\'') ? (int)v : -1; }\n' | \
 		$(CC) $(CFLAGS) -Wconversion -iquote $(SDK_DIR) -x c -c - -o $(BUILD_DIR)/ir_gate/c_domain_cli_probe.o
@@ -397,7 +356,6 @@ test-zero-lean: all ring0 oracle $(BUILD_DIR)/test_searu_verify
 	@$(BUILD_DIR)/ir_gate/ir_test
 	@$(CC) $(CFLAGS) -Wconversion -DDOMAIN_CLI_TEST_DIR=\"$(BUILD_DIR)/ir_gate\" -iquote $(SDK_DIR) tests/test_domain_cli.c -o $(BUILD_DIR)/ir_gate/test_domain_cli
 	@$(BUILD_DIR)/ir_gate/test_domain_cli
-	@$(MAKE) core-test
 	@if [ -x "$(AUDITOR_BIN)" ]; then $(MAKE) bug-check; else echo "  [Auditor-Bug] auditor not found, skipped"; fi
 	@echo "================================================================================"
 	@echo "   ALL FLOW v$(FLOW_VERSION) ZERO-LEAN VERIFICATION GATES PASSED"
@@ -405,17 +363,13 @@ test-zero-lean: all ring0 oracle $(BUILD_DIR)/test_searu_verify
 
 bug-check:
 	@test -x "$(AUDITOR_BIN)" || (echo "ERROR: auditor not found at $(AUDITOR_BIN)" >&2 && exit 1)
-	@for f in $(CORE_DIR)/core_envelope.c $(CORE_DIR)/core_wal.c $(CORE_DIR)/core_lattice.c $(CORE_DIR)/core_topology.c; do \
-		out="$$("$(AUDITOR_BIN)" bug --check-nsw --strict -I$(CORE_DIR) -I$(SDK_DIR) "$$f")" || exit 1; \
-		printf '%s\n' "$$out" | grep -Eq 'compiled=1 skipped=0 .* findings=0$$' || (echo "ERROR: Auditor NSW check failed on $$f: $$out" >&2 && exit 1); \
-	done
 	@for f in $(SDK_DIR)/flow_cli.c tools/flow_self_opt.c tests/test_searu_verify.c; do \
 		out="$$("$(AUDITOR_BIN)" bug --check-nsw --strict -DSEARU_EXPORT_RING0=1 -DSEARU_EXPORT_SOLVERS=1 -I$(CORE_DIR) -I$(SDK_DIR) "$$f")" || exit 1; \
 		printf '%s\n' "$$out" | grep -Eq 'compiled=1 skipped=0 .* findings=0$$' || (echo "ERROR: Auditor NSW check failed on $$f: $$out" >&2 && exit 1); \
 	done
-	@echo "  [Auditor-Bug] 7/7 Layer-0/1 C files passed --check-nsw --strict (findings=0)"
+	@echo "  [Auditor-Bug] 3/3 Layer-1 C files passed --check-nsw --strict (findings=0)"
 
-test-lean: $(OLEAN_DIR)/Flow.olean core-lean test-zero-lean
+test-lean: $(OLEAN_DIR)/Flow.olean test-zero-lean
 	@echo "=== [Opt-In Lean 4 Track] Layer Isolation, Atlas, Duality, leanchecker, Hash Parity ==="
 	@! grep -En 'IO\.|(:|→|->)[[:space:]]*IO\b|System\.FilePath|import Flow\.(Emit|Schema|Morphism|Canonical|Sdk)' $(CORE_LEAN_SRCS) || \
 		(echo "ERROR: IO or SDK import leaked into core/lean/!" >&2 && exit 1)
@@ -461,7 +415,7 @@ test-all: test-lean
 
 verify: test-lean
 
-fast-verify: all fast-lean core-test $(BUILD_DIR)/test_searu_verify
+fast-verify: all fast-lean $(BUILD_DIR)/test_searu_verify
 	$(GATE0_ISOLATION_CHECKS)
 	@! grep -En 'IO\.|(:|→|->)[[:space:]]*IO\b|System\.FilePath|import Flow\.(Emit|Schema|Morphism|Canonical|Sdk)' $(CORE_LEAN_SRCS) || \
 		(echo "ERROR: IO or SDK import leaked into core/lean/!" >&2 && exit 1)
@@ -487,8 +441,6 @@ install: $(ALL_DEPS)
 	install -m 644 $(CORE_DIR)/flow_schema_rt.h $(DESTDIR)$(PREFIX)/include/flow/core/flow_schema_rt.h
 	install -m 644 $(CORE_DIR)/flow_arena_common.h $(DESTDIR)$(PREFIX)/include/flow/core/flow_arena_common.h
 	install -m 644 $(CORE_DIR)/searu.h $(DESTDIR)$(PREFIX)/include/flow/core/searu.h
-	install -m 644 $(CORE_DIR)/core_ring0.h $(DESTDIR)$(PREFIX)/include/flow/core/core_ring0.h
-	install -m 644 $(CORE_DIR)/core_inline.h $(DESTDIR)$(PREFIX)/include/flow/core/core_inline.h
 	install -m 644 $(SDK_DIR)/flow_prim.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_prim.h
 	install -m 644 $(SDK_DIR)/flow_ir_wire.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_ir_wire.h
 	install -m 644 $(SDK_DIR)/flow_wire_pack.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_wire_pack.h
@@ -509,17 +461,11 @@ install: $(ALL_DEPS)
 	install -m 644 $(SDK_DIR)/flow_ir_asm.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_ir_asm.h
 	install -m 644 $(SDK_DIR)/flow_ir_emit.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_ir_emit.h
 	install -m 644 $(BUILD_DIR)/libsearu.a $(DESTDIR)$(PREFIX)/lib/flow/libsearu.a
-	install -m 644 $(BUILD_DIR)/libflow_core.a $(DESTDIR)$(PREFIX)/lib/flow/libflow_core.a
 	if [ -f $(OLEAN_DIR)/Flow.olean ]; then \
 		install -m 644 $(SDK_LEAN_DIR)/Flow.lean $(DESTDIR)$(PREFIX)/lib/flow/Flow.lean && \
 		install -m 644 $(OLEAN_DIR)/Flow.olean $(DESTDIR)$(PREFIX)/lib/flow/Flow.olean && \
 		install -m 644 $(CORE_LEAN_SRCS) $(SDK_LEAN_SRCS) $(DESTDIR)$(PREFIX)/lib/flow/Flow/ && \
 		install -m 644 $(OLEAN_DIR)/Flow/*.olean $(DESTDIR)$(PREFIX)/lib/flow/Flow/; \
-	fi
-	if [ -f $(OLEAN_DIR)/Core/CoreSoundness.olean ]; then \
-		mkdir -p $(DESTDIR)$(PREFIX)/lib/flow/Core && \
-		install -m 644 $(CORE_LEAN_DIR)/Core/CoreSoundness.lean $(DESTDIR)$(PREFIX)/lib/flow/Core/CoreSoundness.lean && \
-		install -m 644 $(OLEAN_DIR)/Core/CoreSoundness.olean $(DESTDIR)$(PREFIX)/lib/flow/Core/CoreSoundness.olean; \
 	fi
 
 uninstall:

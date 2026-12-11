@@ -1,14 +1,13 @@
 # FLOW (v10.2.0)
 
-**FLOW** is a freestanding, zero-allocation, Pure-GPR 64-byte (`flow_cell = uint64_t[8]`) algebraic & verification substrate featuring a **Lean-free default toolchain**, SMT-LIB2 (`Z3`) formal miter equivalence proofs, WGSL 32-bit emission, SEARU GF(2)/AIG circuit synthesis, Layer-0 C Ring-0 pillars (`libflow_core.a`), and compact `"FIR2"` / `"FLWA"` wire codecs.
+**FLOW** is a freestanding, zero-allocation, Pure-GPR 64-byte (`flow_cell = uint64_t[8]`) algebraic & verification substrate featuring a **Lean-free default toolchain**, SMT-LIB2 (`Z3`) formal miter equivalence proofs, WGSL 32-bit emission, SEARU GF(2)/AIG circuit synthesis, and compact `"FIR2"` / `"FLWA"` wire codecs.
 
 ## Architecture (`v10.2.0`)
 
 ```
-core/   Layer 0 Freestanding Pure-GPR 64B Arithmetic, SEARU & Core Pillars (no libc/malloc/SIMD)
+core/   Layer 0 Freestanding Pure-GPR 64B Arithmetic & SEARU (no libc/malloc/SIMD)
         ├─ flow.h, searu.h, flow_cholesky_sdd.h, flow_schema_rt.h, flow_arena_common.h, flow_opt_params.h
-        ├─ core_ring0.h + core_inline.h + core_{lattice,topology,envelope,wal}.c -> libflow_core.a
-        └─ core/lean/{Flow/*.lean, Core/CoreSoundness.lean} (Pure-Init mathematics, zero IO)
+        └─ core/lean/Flow/*.lean (Pure-Init mathematics, zero IO)
 
 sdk/    Layer 1 C17/WGSL/SMT2/Lean ABI/IR/Wire Toolchain & Fleet Utilities
         ├─ flow_schema.h + flow_schema_emit.h (C17/C++20 0-memcpy ABI, WGSL, Z3 QF_LIA, Lean)
@@ -20,8 +19,7 @@ sdk/    Layer 1 C17/WGSL/SMT2/Lean ABI/IR/Wire Toolchain & Fleet Utilities
 
 tools/  flow_self_opt.c (Offline 0-ULP Horner & SEARU hyperparameter synthesis via `make self-opt`)
 
-tests/  test_core_ring0.c, core_cli.c, test_searu_verify.c,
-        test_domain_cli.c, ir_schema_gate.{c,lean}, atlas_gate.lean
+tests/  test_searu_verify.c, test_domain_cli.c, ir_schema_gate.{c,lean}, atlas_gate.lean
 ```
 
 ## Build & Verification
@@ -29,16 +27,16 @@ tests/  test_core_ring0.c, core_cli.c, test_searu_verify.c,
 ### Zero-Lean Default Build (CI Primary Track)
 
 ```sh
-make all LEAN=false        # Compiles libsearu.a, libflow_core.a, build/flow, core_cli, test_core_ring0
-make test LEAN=false       # Runs Gate 0-5 (Ring-0 nm/objdump, core/flow oracles, test_searu_verify, schema, FIR/Z3)
+make all LEAN=false        # Compiles libsearu.a and build/flow
+make test LEAN=false       # Runs Gate 0-5 (Ring-0 nm/objdump, FLWA oracles, test_searu_verify, schema, FIR/Z3)
 ```
 
 ### Opt-In & Incremental Lean 4 Verification
 
 ```sh
-make lean                  # Builds Flow.olean + Core/CoreSoundness.olean for downstream repos
+make lean                  # Builds Flow.olean for downstream repos
 make test-lean             # Full Lean verification + leanchecker + 0 sorryAx audit + C17/Lean SCHEMA_HASH parity
-make fast-verify           # Incremental build + leanchecker stamp checks + core-test + test_searu_verify
+make fast-verify           # Incremental build + leanchecker stamp checks + test_searu_verify
 make verify                # Alias for test-lean (strict full verification)
 make self-opt              # Builds build/flow_self_opt and regenerates core/flow_opt_params.h + runs full test
 ```
