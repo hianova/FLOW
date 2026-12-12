@@ -435,4 +435,40 @@ theorem sumFin_split_at (n : Nat) (f : Fin n → Int) (i : Fin n) :
   · subst hj; simp
   · simp [hj]
 
+/-- Integer Linear Programming weak duality (`c^T x <= y^T b` for `x >= 0, y >= 0, A x <= b, c <= y^T A`). -/
+theorem lp_weak_duality_int (m n : Nat)
+    (A : Fin m → Fin n → Int)
+    (b : Fin m → Int)
+    (c : Fin n → Int)
+    (x : Fin n → Int)
+    (y : Fin m → Int)
+    (hxNonneg : ∀ j, 0 ≤ x j)
+    (hyNonneg : ∀ i, 0 ≤ y i)
+    (hPrimal : ∀ i, sumFin n (fun j => A i j * x j) ≤ b i)
+    (hDual : ∀ j, c j ≤ sumFin m (fun i => y i * A i j)) :
+    sumFin n (fun j => c j * x j) ≤ sumFin m (fun i => y i * b i) := by
+  have hStep1 : sumFin n (fun j => c j * x j) ≤
+      sumFin n (fun j => sumFin m (fun i => y i * A i j) * x j) := by
+    apply sumFin_le_sumFin
+    intro j
+    exact Int.mul_le_mul_of_nonneg_right (hDual j) (hxNonneg j)
+  have hStep2Eq : sumFin n (fun j => sumFin m (fun i => y i * A i j) * x j) =
+      sumFin m (fun i => y i * sumFin n (fun j => A i j * x j)) := by
+    calc
+      sumFin n (fun j => sumFin m (fun i => y i * A i j) * x j)
+          = sumFin n (fun j => sumFin m (fun i => (y i * A i j) * x j)) := by
+              congr 1; funext j; exact (sumFin_mul_right m (fun i => y i * A i j) (x j)).symm
+      _ = sumFin m (fun i => sumFin n (fun j => (y i * A i j) * x j)) :=
+          sumFin_swap (fun j i => (y i * A i j) * x j)
+      _ = sumFin m (fun i => sumFin n (fun j => y i * (A i j * x j))) := by
+          congr 1; funext i; congr 1; funext j; exact Int.mul_assoc (y i) (A i j) (x j)
+      _ = sumFin m (fun i => y i * sumFin n (fun j => A i j * x j)) := by
+          congr 1; funext i; exact sumFin_mul_left n (y i) (fun j => A i j * x j)
+  have hStep3 : sumFin m (fun i => y i * sumFin n (fun j => A i j * x j)) ≤
+      sumFin m (fun i => y i * b i) := by
+    apply sumFin_le_sumFin
+    intro i
+    exact Int.mul_le_mul_of_nonneg_left (hPrimal i) (hyNonneg i)
+  omega
+
 end Flow.FiniteSum

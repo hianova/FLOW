@@ -104,4 +104,158 @@ theorem mirror_coord_dist_sym (x1 x2 : Int) :
     Int.natAbs ((-x1) - (-x2)) = Int.natAbs (x1 - x2) := by
   omega
 
+/-! ## 2. Clamping, Positive/Negative Parts & Discrete Barrier Invariance -/
+
+def clampInt (x lo hi : Int) : Int :=
+  if x < lo then lo else if x > hi then hi else x
+
+theorem clampInt_bounds (x lo hi : Int) (hBox : lo ≤ hi) :
+    lo ≤ clampInt x lo hi ∧ clampInt x lo hi ≤ hi := by
+  unfold clampInt
+  split
+  · exact ⟨Int.le_refl lo, hBox⟩
+  · split
+    · exact ⟨hBox, Int.le_refl hi⟩
+    · omega
+
+theorem clampInt_idempotent (x lo hi : Int) (hBox : lo ≤ hi) :
+    clampInt (clampInt x lo hi) lo hi = clampInt x lo hi := by
+  unfold clampInt
+  omega
+
+theorem clampInt_eq_self (x lo hi : Int) (hLo : lo ≤ x) (hHi : x ≤ hi) :
+    clampInt x lo hi = x := by
+  unfold clampInt
+  omega
+
+def posPart (x : Int) : Int :=
+  if 0 < x then x else 0
+
+theorem posPart_nonneg (x : Int) : 0 ≤ posPart x := by
+  unfold posPart
+  split <;> omega
+
+theorem posPart_ge (x : Int) : x ≤ posPart x := by
+  unfold posPart
+  split <;> omega
+
+theorem posPart_add_le (a b : Int) : posPart (a + b) ≤ posPart a + posPart b := by
+  unfold posPart
+  split <;> split <;> split <;> omega
+
+def negPart (x : Int) : Int :=
+  if x < 0 then x else 0
+
+theorem negPart_le (x : Int) : negPart x ≤ x := by
+  unfold negPart
+  split <;> omega
+
+theorem negPart_nonpos (x : Int) : negPart x ≤ 0 := by
+  unfold negPart
+  split <;> omega
+
+def barrierNext (h dh u dist : Int) : Int :=
+  h + dh + u + dist
+
+theorem barrier_step_invariant (h dh u dist dMax decay pad : Int)
+    (hDecay : decay ≤ h - pad)
+    (hStep : h + dh + u ≥ h - decay + dMax)
+    (hDist : dist ≥ -dMax) :
+    barrierNext h dh u dist ≥ pad := by
+  unfold barrierNext
+  omega
+
+theorem barrier_horizon_invariant (pad : Int) (hPad : 0 ≤ pad)
+    (hSeq dhSeq uSeq distSeq dMaxSeq decaySeq : Nat → Int)
+    (hStepDef : ∀ k, hSeq (k + 1) = barrierNext (hSeq k) (dhSeq k) (uSeq k) (distSeq k))
+    (hInit : hSeq 0 ≥ pad)
+    (hDecay : ∀ k, decaySeq k ≤ hSeq k - pad)
+    (hStep : ∀ k, hSeq k + dhSeq k + uSeq k ≥ hSeq k - decaySeq k + dMaxSeq k)
+    (hDist : ∀ k, distSeq k ≥ -(dMaxSeq k)) :
+    ∀ k : Nat, hSeq k ≥ pad ∧ hSeq k ≥ 0 := by
+  intro k
+  induction k with
+  | zero => exact ⟨hInit, Int.le_trans hPad hInit⟩
+  | succ m _ =>
+    have hNext : hSeq (m + 1) ≥ pad := by
+      rw [hStepDef m]
+      exact barrier_step_invariant (hSeq m) (dhSeq m) (uSeq m) (distSeq m)
+        (dMaxSeq m) (decaySeq m) pad (hDecay m) (hStep m) (hDist m)
+    exact ⟨hNext, Int.le_trans hPad hNext⟩
+
+/-! ## 3. 3D Integer Euclidean Vector Algebra & Cauchy-Schwarz -/
+
+structure Vec3Int where
+  x : Int
+  y : Int
+  z : Int
+  deriving DecidableEq, Repr
+
+def dot3 (a b : Vec3Int) : Int :=
+  a.x * b.x + a.y * b.y + a.z * b.z
+
+def normSq3 (a : Vec3Int) : Int :=
+  a.x * a.x + a.y * a.y + a.z * a.z
+
+def distSq3 (a b : Vec3Int) : Int :=
+  let dx := a.x - b.x
+  let dy := a.y - b.y
+  let dz := a.z - b.z
+  dx * dx + dy * dy + dz * dz
+
+private theorem intSq_nonneg (t : Int) : 0 ≤ t * t := by
+  rcases Int.le_total 0 t with h | h
+  · exact Int.mul_nonneg h h
+  · exact Int.mul_nonneg_of_nonpos_of_nonpos h h
+
+theorem normSq3_nonneg (a : Vec3Int) : 0 ≤ normSq3 a := by
+  unfold normSq3
+  have hx := intSq_nonneg a.x
+  have hy := intSq_nonneg a.y
+  have hz := intSq_nonneg a.z
+  omega
+
+theorem distSq3_nonneg (a b : Vec3Int) : 0 ≤ distSq3 a b := by
+  unfold distSq3
+  dsimp only
+  have hx := intSq_nonneg (a.x - b.x)
+  have hy := intSq_nonneg (a.y - b.y)
+  have hz := intSq_nonneg (a.z - b.z)
+  omega
+
+theorem distSq3_symm (a b : Vec3Int) : distSq3 a b = distSq3 b a := by
+  unfold distSq3
+  dsimp only
+  have hx : (a.x - b.x) * (a.x - b.x) = (b.x - a.x) * (b.x - a.x) := by
+    have h : a.x - b.x = -(b.x - a.x) := by omega
+    rw [h, Int.neg_mul_neg]
+  have hy : (a.y - b.y) * (a.y - b.y) = (b.y - a.y) * (b.y - a.y) := by
+    have h : a.y - b.y = -(b.y - a.y) := by omega
+    rw [h, Int.neg_mul_neg]
+  have hz : (a.z - b.z) * (a.z - b.z) = (b.z - a.z) * (b.z - a.z) := by
+    have h : a.z - b.z = -(b.z - a.z) := by omega
+    rw [h, Int.neg_mul_neg]
+  omega
+
+theorem distSq3_expand (a b : Vec3Int) :
+    distSq3 a b = normSq3 a + normSq3 b - 2 * dot3 a b := by
+  unfold distSq3 normSq3 dot3
+  dsimp only
+  grind
+
+theorem cauchy_schwarz_3d (a b : Vec3Int) :
+    dot3 a b * dot3 a b ≤ normSq3 a * normSq3 b := by
+  unfold dot3 normSq3
+  have hLagrange :
+      (a.x * a.x + a.y * a.y + a.z * a.z) * (b.x * b.x + b.y * b.y + b.z * b.z) -
+      (a.x * b.x + a.y * b.y + a.z * b.z) * (a.x * b.x + a.y * b.y + a.z * b.z) =
+      (a.x * b.y - a.y * b.x) * (a.x * b.y - a.y * b.x) +
+      (a.y * b.z - a.z * b.y) * (a.y * b.z - a.z * b.y) +
+      (a.z * b.x - a.x * b.z) * (a.z * b.x - a.x * b.z) := by
+    grind
+  have h1 := intSq_nonneg (a.x * b.y - a.y * b.x)
+  have h2 := intSq_nonneg (a.y * b.z - a.z * b.y)
+  have h3 := intSq_nonneg (a.z * b.x - a.x * b.z)
+  omega
+
 end Flow.Interval
