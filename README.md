@@ -12,7 +12,7 @@ core/   Layer 0 Freestanding Pure-GPR 64B Arithmetic & SEARU (no libc/malloc/SIM
 sdk/    Layer 1 C17/WGSL/SMT2/Lean ABI/IR/Wire Toolchain & Fleet Utilities
         ├─ flow_schema.h + flow_schema_emit.h (C17/C++20 0-memcpy ABI, WGSL, Z3 QF_LIA, Lean)
         ├─ flow_ir*.h + flow_wire_pack.h + flow_data_envelope.h ("FIR1"/"FIR2" & "FLWA" codecs)
-        ├─ flow_sha256*.h, flow_prim.h, flow_cert_linalg.h, flow_*_ring0.h (`flow_unitary_ring0.h` Z[i]/Z[ω]/FWHT), flow_domain_cli.h
+        ├─ flow_sha256*.h, flow_prim.h, flow_cert_linalg.h, flow_*_ring0.h (`flow_unitary_ring0.h` Z[i]/Z[ω]/FWHT, `flow_ledger_ring0.h` Anti-Replay/WAL/Merkle/Cap-VM), flow_domain_cli.h
         ├─ flow_cli.c -> build/flow (Pure-C17 zero-heap CLI)
         ├─ flow_ingest.py (Shared FLWA 40B Python encoder/decoder)
         └─ sdk/lean/{Flow.lean, Flow/*.lean} (Emit, Schema, Morphism, Canonical)

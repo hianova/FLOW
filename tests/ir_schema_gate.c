@@ -4,6 +4,7 @@
 #include "flow_ir_emit.h"
 #include "flow_ir_io.h"
 #include "flow_lat4_holonomy_ring0.h"
+#include "flow_ledger_ring0.h"
 #include "flow_schema.h"
 #include "flow_schema_emit.h"
 #include "flow_snf_ring0.h"
@@ -25,6 +26,9 @@ static uint8_t g_buf[FLOW_IR_MAX_FILE_BYTES];
 static uint8_t g_raw[SYNTH_BUNDLE_ABI_BUNDLE_BYTES];
 static flow_cell g_arena[SYNTH_BUNDLE_ABI_CHART_COUNT];
 static flow_snf_scratch_t g_snf_scratch;
+static flow_wal_t g_ledger_wal;
+static flow_vm_t g_ledger_vm;
+static flow_vm_prog_t g_ledger_prog;
 
 static void init_min_valid_prog(flow_ir_prog_t *p) {
     flow_ir_wire_zero(p, sizeof(*p));
@@ -726,6 +730,79 @@ int main(void) {
         }
         if (!has_rt_inc || !has_loop || has_inline_align) {
             return 56;
+        }
+    }
+
+    /* Check 40: Pure-GPR Anti-Replay Wire, WAL/Merkle & Capability Micro-VM */
+    {
+        uint64_t sk = flow_session_derive_key(UINT64_C(0x1122334455667788), 1U, 2U, UINT64_C(0xA1),
+                                              UINT64_C(0xB2), 1U, UINT8_C(1), UINT8_C(1));
+        flow_replay_win_t tx_win, rx_win;
+        flow_replay_win_init(&rx_win, 1U);
+        (void)tx_win;
+        uint8_t payload[4] = {UINT8_C(0xDE), UINT8_C(0xAD), UINT8_C(0xBE), UINT8_C(0xEF)};
+        uint8_t frame[FLOW_LEDGER_WIRE_HDR_BYTES + 16U];
+        uint8_t out_p[16];
+        size_t out_len = 0U;
+        uint64_t seq_out = UINT64_C(0);
+        size_t flen = flow_wire_frame_encode(sk, 1U, UINT64_C(1), UINT8_C(1), UINT8_C(1), payload,
+                                             4U, frame, sizeof(frame));
+        if (flen != FLOW_LEDGER_WIRE_HDR_BYTES + 4U ||
+            !flow_wire_frame_decode_verify(sk, &rx_win, frame, flen, out_p, sizeof(out_p),
+                                           &out_len, &seq_out) ||
+            out_len != 4U || seq_out != UINT64_C(1) || out_p[0] != UINT8_C(0xDE) ||
+            flow_wire_frame_decode_verify(sk, &rx_win, frame, flen, out_p, sizeof(out_p),
+                                          &out_len, &seq_out)) {
+            return 57;
+        }
+        frame[FLOW_LEDGER_WIRE_HDR_BYTES - 1U] ^= UINT8_C(1);
+        if (flow_wire_frame_decode_verify(sk, &rx_win, frame, flen, out_p, sizeof(out_p), &out_len,
+                                          &seq_out)) {
+            return 58;
+        }
+
+        flow_wal_init(&g_ledger_wal);
+        if (!flow_wal_append_data(&g_ledger_wal, 1U, 3U, UINT64_C(999)) ||
+            !flow_wal_append_commit(&g_ledger_wal, 1U) ||
+            !flow_wal_append_data(&g_ledger_wal, 2U, 3U, UINT64_C(777))) {
+            return 59;
+        }
+        uint64_t pages[FLOW_WAL_PAGE_COUNT];
+        uint32_t rec_txs = 0U;
+        uint64_t root64 = UINT64_C(0);
+        if (flow_wal_recover(&g_ledger_wal, g_ledger_wal.len, UINT32_MAX, UINT64_C(0), pages,
+                             &rec_txs, &root64) != 3U ||
+            rec_txs != 1U || pages[3] != UINT64_C(999)) {
+            return 60;
+        }
+        uint8_t mroot[32];
+        flow_merkle_proof_t mproof;
+        flow_merkle_root64(pages, mroot);
+        if (!flow_merkle_proof64(pages, 3U, &mproof) ||
+            !flow_merkle_verify_proof64(&mproof, mroot)) {
+            return 61;
+        }
+        mproof.leaf_val ^= UINT64_C(1);
+        if (flow_merkle_verify_proof64(&mproof, mroot)) {
+            return 62;
+        }
+
+        flow_vm_init(&g_ledger_vm, 64U);
+        flow_ledger__zero(&g_ledger_prog, sizeof(g_ledger_prog));
+        if (!flow_vm_grant_cap(&g_ledger_vm, 0U, 1U, 0U, 16U, FLOW_CAP_R | FLOW_CAP_W)) {
+            return 63;
+        }
+        g_ledger_prog.insns[0] = (flow_vm_insn_t){FLOW_OP_MOVI, 0U, 0U, 0U, UINT64_C(40)};
+        g_ledger_prog.insns[1] = (flow_vm_insn_t){FLOW_OP_MOVI, 1U, 0U, 0U, UINT64_C(2)};
+        g_ledger_prog.insns[2] = (flow_vm_insn_t){FLOW_OP_ADD, 0U, 0U, 1U, UINT64_C(0)};
+        g_ledger_prog.insns[3] = (flow_vm_insn_t){FLOW_OP_STORE_CAP, 0U, 0U, 0U, UINT64_C(4)};
+        g_ledger_prog.insns[4] = (flow_vm_insn_t){FLOW_OP_EMIT, 0U, 0U, 0U, UINT64_C(0)};
+        g_ledger_prog.insns[5] = (flow_vm_insn_t){FLOW_OP_HALT, 0U, 0U, 0U, UINT64_C(0)};
+        g_ledger_prog.len = 6U;
+        flow_vm_run(&g_ledger_vm, &g_ledger_prog, 64U);
+        if (g_ledger_vm.state.halted != 1U || g_ledger_vm.state.fault != FLOW_FAULT_NONE ||
+            g_ledger_vm.state.emit_len != 1U || g_ledger_vm.state.emit_log[0] != UINT64_C(42)) {
+            return 64;
         }
     }
     return 0;
