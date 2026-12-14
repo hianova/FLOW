@@ -219,7 +219,7 @@ $(BUILD_DIR)/flow_ir_asm_ring0.o: $(SDK_DIR)/flow_ir_asm.h $(SDK_DIR)/flow_ir_em
 	$(call CHECK_RING0_PURE_GPR,$@)
 
 $(BUILD_DIR)/flow_snf_ring0.o: $(SDK_DIR)/flow_snf_ring0.h | $(BUILD_DIR)
-	printf '#include "flow_snf_ring0.h"\nint flow_snf_probe(const int64_t *m, uint32_t r, uint32_t c, uint32_t *rk, uint32_t *tc, int64_t inv[FLOW_SNF_MAX_N], uint64_t tor[FLOW_SNF_MAX_N]);\nint flow_snf_probe(const int64_t *m, uint32_t r, uint32_t c, uint32_t *rk, uint32_t *tc, int64_t inv[FLOW_SNF_MAX_N], uint64_t tor[FLOW_SNF_MAX_N]) { (void)flow_sdiv_i64(inv[0], (int64_t)flow_gcd_u64(r + 1U, c + 1U)); return flow_snf_i64_raw(m, r, c, FLOW_SNF_MAX_N, rk, tc, inv, tor); }\n' | \
+	printf '#include "flow_snf_ring0.h"\nint flow_snf_probe(const int64_t *m, uint32_t r, uint32_t c, uint32_t *rk, uint32_t *tc, int64_t inv[FLOW_SNF_MAX_N], uint64_t tor[FLOW_SNF_MAX_N], flow_snf_scratch_t *sc);\nint flow_snf_probe(const int64_t *m, uint32_t r, uint32_t c, uint32_t *rk, uint32_t *tc, int64_t inv[FLOW_SNF_MAX_N], uint64_t tor[FLOW_SNF_MAX_N], flow_snf_scratch_t *sc) { (void)flow_sdiv_i64(inv[0], (int64_t)flow_gcd_u64(r + 1U, c + 1U)); return flow_snf_i64_raw(m, r, c, FLOW_SNF_MAX_N, rk, tc, inv, tor, sc); }\n' | \
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(SDK_DIR) -x c -c - -o $@
 	$(call CHECK_RING0_PURE_GPR,$@)
 

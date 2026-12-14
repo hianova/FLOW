@@ -22,6 +22,10 @@ __extension__ typedef __int128 flow_i128;
 #define FLOW_SNF_MAX_N   32U
 #define FLOW_CX_MAX_DIMS 5U
 
+typedef struct {
+    flow_i128 w[FLOW_SNF_MAX_N][FLOW_SNF_MAX_N];
+} flow_snf_scratch_t;
+
 static inline void flow_ring0_memzero(void *dst, size_t len) {
     volatile uint8_t *p = (volatile uint8_t *)dst;
     for (size_t i = 0U; i < len; ++i) {
@@ -174,10 +178,11 @@ static inline void flow_snf__swap_cols(flow_i128 w[FLOW_SNF_MAX_N][FLOW_SNF_MAX_
 
 static inline int flow_snf_i64_raw(const int64_t *mat, uint32_t rows, uint32_t cols, uint32_t max_n,
                                    uint32_t *out_rank, uint32_t *out_torsion_count,
-                                   int64_t *out_inv_factors, uint64_t *out_torsion) {
-    if (out_rank == NULL || out_torsion_count == NULL || out_inv_factors == NULL ||
-        out_torsion == NULL || max_n == 0U || max_n > FLOW_SNF_MAX_N || rows > max_n ||
-        cols > max_n) {
+                                   int64_t *out_inv_factors, uint64_t *out_torsion,
+                                   flow_snf_scratch_t *scratch) {
+    if (scratch == NULL || out_rank == NULL || out_torsion_count == NULL ||
+        out_inv_factors == NULL || out_torsion == NULL || max_n == 0U ||
+        max_n > FLOW_SNF_MAX_N || rows > max_n || cols > max_n) {
         return -1;
     }
     if ((rows > 0U && cols > 0U) && mat == NULL) {
@@ -193,7 +198,7 @@ static inline int flow_snf_i64_raw(const int64_t *mat, uint32_t rows, uint32_t c
         return 0;
     }
 
-    flow_i128 w[FLOW_SNF_MAX_N][FLOW_SNF_MAX_N];
+    flow_i128 (*w)[FLOW_SNF_MAX_N] = scratch->w;
     for (uint32_t i = 0U; i < rows; ++i) {
         for (uint32_t j = 0U; j < cols; ++j) {
             w[i][j] = (flow_i128)mat[(size_t)i * (size_t)cols + (size_t)j];
@@ -339,8 +344,9 @@ static inline int flow_compute_homology_raw(
     uint32_t max_dim, uint32_t max_cx_f, uint32_t max_snf_n, const uint32_t f_cnt[FLOW_CX_MAX_DIMS],
     const int64_t *const d_ptrs[4], uint32_t *out_chain_sq_ok, uint32_t *out_euler_poincare_ok,
     uint32_t *out_torsion_count, int32_t *out_euler_f, int32_t *out_euler_b,
-    uint32_t out_betti[FLOW_CX_MAX_DIMS], uint32_t *out_torsion_dim, uint64_t *out_torsion_order) {
-    if (f_cnt == NULL || d_ptrs == NULL || out_chain_sq_ok == NULL ||
+    uint32_t out_betti[FLOW_CX_MAX_DIMS], uint32_t *out_torsion_dim, uint64_t *out_torsion_order,
+    flow_snf_scratch_t *scratch) {
+    if (scratch == NULL || f_cnt == NULL || d_ptrs == NULL || out_chain_sq_ok == NULL ||
         out_euler_poincare_ok == NULL || out_torsion_count == NULL || out_euler_f == NULL ||
         out_euler_b == NULL || out_betti == NULL || out_torsion_dim == NULL ||
         out_torsion_order == NULL || max_dim >= FLOW_CX_MAX_DIMS || max_snf_n == 0U ||
@@ -377,7 +383,7 @@ static inline int flow_compute_homology_raw(
         int64_t inv_factors[FLOW_SNF_MAX_N];
         uint64_t torsion[FLOW_SNF_MAX_N];
         if (flow_snf_i64_raw(d_ptrs[k - 1U], f_cnt[k - 1U], f_cnt[k], max_snf_n, &rank, &tcnt,
-                             inv_factors, torsion) != 0) {
+                             inv_factors, torsion, scratch) != 0) {
             return -1;
         }
         ranks[k] = rank;

@@ -24,6 +24,7 @@ static flow_ir_prog_t g_bad;
 static uint8_t g_buf[FLOW_IR_MAX_FILE_BYTES];
 static uint8_t g_raw[SYNTH_BUNDLE_ABI_BUNDLE_BYTES];
 static flow_cell g_arena[SYNTH_BUNDLE_ABI_CHART_COUNT];
+static flow_snf_scratch_t g_snf_scratch;
 
 static void init_min_valid_prog(flow_ir_prog_t *p) {
     flow_ir_wire_zero(p, sizeof(*p));
@@ -504,7 +505,7 @@ int main(void) {
         uint32_t tdim[FLOW_SNF_MAX_N] = {0};
         uint64_t tord[FLOW_SNF_MAX_N] = {0};
         if (flow_compute_homology_raw(2U, 16U, 16U, f_cnt, d_ptrs, &csq, &ep, &tcnt, &ef, &eb,
-                                      betti, tdim, tord) != 0 ||
+                                      betti, tdim, tord, &g_snf_scratch) != 0 ||
             csq != 1U || ep != 1U || ef != 1 || betti[0] != 1U || betti[1] != 0U ||
             betti[2] != 0U || tcnt != 1U || tdim[0] != 1U || tord[0] != 2ULL) {
             return 37;
@@ -514,7 +515,7 @@ int main(void) {
         const uint32_t bad_f[FLOW_CX_MAX_DIMS] = {2U, 2U, 1U, 0U, 0U};
         const int64_t *const bad_ptrs[4] = {bad_d1, bad_d2, NULL, NULL};
         if (flow_compute_homology_raw(2U, 16U, 16U, bad_f, bad_ptrs, &csq, &ep, &tcnt, &ef, &eb,
-                                      betti, tdim, tord) != 0 ||
+                                      betti, tdim, tord, &g_snf_scratch) != 0 ||
             csq != 0U) {
             return 38;
         }
