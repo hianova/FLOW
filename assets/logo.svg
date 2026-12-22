@@ -1,53 +1,97 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%" role="img" aria-label="FLOW v11.0.0">
   <defs>
     <style>
-      .glass-base { fill: #ffffff; fill-opacity: 0.14; stroke: #a3a3a3; stroke-opacity: 0.34; }
-      .glass-rim  { fill: none; stroke: #ffffff; stroke-opacity: 0.28; }
-      .wave-1     { stroke: #383838; stroke-opacity: 0.90; }
-      .wave-2     { stroke: #525252; stroke-opacity: 0.68; }
-      .wave-3     { stroke: #737373; stroke-opacity: 0.46; }
+      .card-bg      { fill: url(#surface-light); stroke: #cbd5e1; stroke-opacity: 0.90; }
+      .card-rim     { fill: none; stroke: #ffffff; stroke-opacity: 0.85; }
+      .cell-line    { stroke: #0f172a; stroke-opacity: 0.08; }
+      .cell-box     { fill: #0f172a; fill-opacity: 0.025; stroke: #0f172a; stroke-opacity: 0.11; }
+      .lattice-dot  { fill: #334155; fill-opacity: 0.24; }
+      .flow-primary { stroke: url(#flow-grad-light); }
+      .flow-harm    { stroke: #0284c7; stroke-opacity: 0.34; }
+      .node-ring    { fill: #f8fafc; stroke: #0f4c81; }
+      .node-core    { fill: #0284c7; }
+      .node-center  { fill: #0f172a; stroke: #38bdf8; }
       @media (prefers-color-scheme: dark) {
-        .glass-base { fill: #ffffff; fill-opacity: 0.06; stroke: #d4d4d4; stroke-opacity: 0.22; }
-        .glass-rim  { stroke: #ffffff; stroke-opacity: 0.14; }
-        .wave-1     { stroke: #f2f2f2; stroke-opacity: 0.92; }
-        .wave-2     { stroke: #d4d4d4; stroke-opacity: 0.68; }
-        .wave-3     { stroke: #a3a3a3; stroke-opacity: 0.44; }
+        .card-bg      { fill: url(#surface-dark); stroke: #334155; stroke-opacity: 0.92; }
+        .card-rim     { stroke: #94a3b8; stroke-opacity: 0.22; }
+        .cell-line    { stroke: #e2e8f0; stroke-opacity: 0.08; }
+        .cell-box     { fill: #e2e8f0; fill-opacity: 0.025; stroke: #e2e8f0; stroke-opacity: 0.10; }
+        .lattice-dot  { fill: #cbd5e1; fill-opacity: 0.24; }
+        .flow-primary { stroke: url(#flow-grad-dark); }
+        .flow-harm    { stroke: #38bdf8; stroke-opacity: 0.30; }
+        .node-ring    { fill: #0b1120; stroke: #38bdf8; }
+        .node-core    { fill: #7dd3fc; }
+        .node-center  { fill: #0b1120; stroke: #e0f2fe; }
       }
     </style>
 
-    <linearGradient id="frosted-sheen" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22" />
-      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.04" />
-      <stop offset="100%" stop-color="#a3a3a3" stop-opacity="0.10" />
+    <linearGradient id="surface-light" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="55%" stop-color="#f8fafc" />
+      <stop offset="100%" stop-color="#e2e8f0" />
     </linearGradient>
 
-    <filter id="frosted-grain" x="0%" y="0%" width="100%" height="100%">
-      <feTurbulence type="fractalNoise" baseFrequency="0.80" numOctaves="2" stitchTiles="stitch" result="noise" />
-      <feColorMatrix type="saturate" values="0" in="noise" result="mono" />
-      <feComponentTransfer in="mono" result="grain">
-        <feFuncA type="linear" slope="0.045" />
-      </feComponentTransfer>
-      <feGaussianBlur in="grain" stdDeviation="0.35" />
-    </filter>
+    <linearGradient id="surface-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#111827" />
+      <stop offset="55%" stop-color="#0b1120" />
+      <stop offset="100%" stop-color="#060911" />
+    </linearGradient>
 
-    <clipPath id="logo-clip">
-      <rect x="24" y="24" width="464" height="464" rx="96" />
-    </clipPath>
+    <linearGradient id="flow-grad-light" x1="108" y1="336" x2="404" y2="176" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f4c81" />
+      <stop offset="50%" stop-color="#0284c7" />
+      <stop offset="100%" stop-color="#0891b2" />
+    </linearGradient>
+
+    <linearGradient id="flow-grad-dark" x1="108" y1="336" x2="404" y2="176" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3b82f6" />
+      <stop offset="50%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#22d3ee" />
+    </linearGradient>
   </defs>
 
-  <!-- Colorless Semi-Transparent Frosted Glass Card -->
-  <rect x="24" y="24" width="464" height="464" rx="96" class="glass-base" stroke-width="1.5" />
-  <rect x="24" y="24" width="464" height="464" rx="96" fill="url(#frosted-sheen)" />
-  <rect x="24" y="24" width="464" height="464" clip-path="url(#logo-clip)" filter="url(#frosted-grain)" />
-  <rect x="25.5" y="25.5" width="461" height="461" rx="94.5" class="glass-rim" stroke-width="1" />
+  <!-- Architectural Squircle Base -->
+  <rect x="24" y="24" width="464" height="464" rx="96" class="card-bg" stroke-width="1.5" />
+  <rect x="26" y="26" width="460" height="460" rx="94" class="card-rim" stroke-width="1" />
 
-  <!-- Minimalist Harmonic Wave Lines -->
-  <g fill="none" stroke-linecap="round">
-    <path class="wave-1" stroke-width="14"
-          d="M 104 204 C 168 148, 224 260, 296 204 C 344 166, 378 190, 408 178" />
-    <path class="wave-2" stroke-width="11"
-          d="M 104 258 C 168 202, 224 314, 296 258 C 344 220, 378 244, 408 232" />
-    <path class="wave-3" stroke-width="8"
-          d="M 104 312 C 168 256, 224 368, 296 312 C 344 274, 378 298, 408 286" />
+  <!-- Aligned 4x4 Flat POD Register Cell Lattice (64-Byte flow_cell Motif) -->
+  <g>
+    <rect x="128" y="128" width="256" height="256" rx="20" class="cell-box" stroke-width="1.25" />
+    <line x1="192" y1="128" x2="192" y2="384" class="cell-line" stroke-width="1" />
+    <line x1="256" y1="128" x2="256" y2="384" class="cell-line" stroke-width="1" />
+    <line x1="320" y1="128" x2="320" y2="384" class="cell-line" stroke-width="1" />
+    <line x1="128" y1="192" x2="384" y2="192" class="cell-line" stroke-width="1" />
+    <line x1="128" y1="256" x2="384" y2="256" class="cell-line" stroke-width="1" />
+    <line x1="128" y1="320" x2="384" y2="320" class="cell-line" stroke-width="1" />
+    <circle cx="192" cy="192" r="2.75" class="lattice-dot" />
+    <circle cx="256" cy="192" r="2.75" class="lattice-dot" />
+    <circle cx="320" cy="192" r="2.75" class="lattice-dot" />
+    <circle cx="192" cy="256" r="2.75" class="lattice-dot" />
+    <circle cx="320" cy="256" r="2.75" class="lattice-dot" />
+    <circle cx="192" cy="320" r="2.75" class="lattice-dot" />
+    <circle cx="256" cy="320" r="2.75" class="lattice-dot" />
+    <circle cx="320" cy="320" r="2.75" class="lattice-dot" />
+  </g>
+
+  <!-- Geodesic 2-Jet Flow Curves Passing Through Exact Inflection Center (256, 256) -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path class="flow-harm" stroke-width="7"
+          d="M 108 364 C 192 364, 198 286, 256 286 C 314 286, 320 204, 404 204" />
+    <path class="flow-harm" stroke-width="7"
+          d="M 108 308 C 192 308, 198 226, 256 226 C 314 226, 320 148, 404 148" />
+    <path class="flow-primary" stroke-width="16"
+          d="M 108 336 C 188 336, 196 256, 256 256 C 316 256, 324 176, 404 176" />
+  </g>
+
+  <!-- Deterministic 0-ULP Fixed-Point Anchor Nodes -->
+  <g>
+    <circle cx="108" cy="336" r="14" class="node-ring" stroke-width="4" />
+    <circle cx="108" cy="336" r="5" class="node-core" />
+
+    <circle cx="256" cy="256" r="18" class="node-center" stroke-width="4.5" />
+    <circle cx="256" cy="256" r="6" class="node-core" />
+
+    <circle cx="404" cy="176" r="14" class="node-ring" stroke-width="4" />
+    <circle cx="404" cy="176" r="5" class="node-core" />
   </g>
 </svg>

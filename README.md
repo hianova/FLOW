@@ -1,8 +1,8 @@
-# FLOW (v10.2.0)
+# FLOW (v11.0.0)
 
 **FLOW** is a freestanding, zero-allocation, Pure-GPR 64-byte (`flow_cell = uint64_t[8]`) algebraic & verification substrate featuring a **zero-Lean, zero-Python default toolchain**, Lean 4 flat POD ABI emission (`flow pod`), SEARU GF(2)/AIG circuit synthesis, and Pure-GPR wire/IR/VM SDK headers.
 
-## Architecture (`v10.2.0`)
+## Architecture (`v11.0.0`)
 
 ### 1. Layer 0 — Core (`core/`, `tools/`)
 Freestanding Pure-GPR 64-byte arithmetic, SDD Cholesky lower-bound certificates, and SEARU circuit synthesis (no libc/malloc/SIMD):
