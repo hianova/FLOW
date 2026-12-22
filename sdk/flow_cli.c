@@ -6,6 +6,7 @@
 #include "flow_ir_emit.h"
 #include "flow_schema.h"
 #include "flow_schema_emit.h"
+#include "flow_pod.h"
 
 #include <ctype.h>
 #include <limits.h>
@@ -20,6 +21,7 @@ static flow_arena_spec_t g_cli_arena;
 static flow_bundle_spec_t g_cli_spec;
 static flow_contract_spec_t g_cli_contract;
 static flow_ir_asm_ctx_t g_cli_asm_ctx;
+static flow_pod_spec_t g_cli_pod;
 static char g_cli_src[131072];
 static char g_cli_emit[262144];
 static uint8_t g_arena_raw[262144];
@@ -808,9 +810,127 @@ static int cmd_arena(int argc, char **argv) {
     return 2;
 }
 
+static void cli_pod_default_prefix(const char *path, char out[FLOW_POD_MAX_IDENT]) {
+    const char *base = path;
+    for (const char *p = path; *p != '\0'; ++p) {
+        if (*p == '/' || *p == '\\') {
+            base = p + 1;
+        }
+    }
+    size_t blen = strlen(base);
+    if (blen > 5U && strcmp(base + blen - 5U, ".lean") == 0) {
+        blen -= 5U;
+    }
+    size_t o = 0U;
+    for (size_t i = 0U; i < blen && o + 1U < FLOW_POD_MAX_IDENT; ++i) {
+        char c = base[i];
+        if (c >= 'a' && c <= 'z') {
+            c = (char)(c - ('a' - 'A'));
+        } else if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) {
+            c = '_';
+        }
+        out[o++] = c;
+    }
+    if (o == 0U) {
+        memcpy(out, "FLOW_POD", 9U);
+    } else {
+        out[o] = '\0';
+    }
+}
+
+static int cmd_pod(int argc, char **argv) {
+    if (argc < 4) {
+        fprintf(stderr, "Usage:\n  flow pod check <in.lean>\n"
+                        "  flow pod hash <in.lean>\n"
+                        "  flow pod emit <c17|js|ts> <in.lean> <out> [--prefix <NAME>]\n");
+        return 2;
+    }
+    const char *sub = argv[2];
+    const char *in_path = NULL;
+    const char *lang = NULL;
+    const char *out_path = NULL;
+    const char *prefix = NULL;
+    char def_prefix[FLOW_POD_MAX_IDENT];
+
+    if (strcmp(sub, "emit") == 0) {
+        if (argc != 6 && argc != 8) {
+            fprintf(stderr,
+                    "Usage: flow pod emit <c17|js|ts> <in.lean> <out> [--prefix <NAME>]\n");
+            return 2;
+        }
+        lang = argv[3];
+        in_path = argv[4];
+        out_path = argv[5];
+        if (argc == 8) {
+            if (strcmp(argv[6], "--prefix") != 0 || argv[7][0] == '\0') {
+                fprintf(stderr, "pod emit: expected '--prefix <NAME>'\n");
+                return 2;
+            }
+            prefix = argv[7];
+        } else {
+            cli_pod_default_prefix(in_path, def_prefix);
+            prefix = def_prefix;
+        }
+    } else if (strcmp(sub, "check") == 0 || strcmp(sub, "hash") == 0) {
+        if (argc != 4) {
+            fprintf(stderr, "Usage: flow pod <check|hash> <in.lean>\n");
+            return 2;
+        }
+        in_path = argv[3];
+    } else {
+        fprintf(stderr, "pod: unknown subcommand '%s'\n", sub);
+        return 2;
+    }
+
+    size_t src_len = 0U;
+    if (!cli_read_text_file(in_path, g_cli_src, sizeof(g_cli_src), &src_len)) {
+        fprintf(stderr, "pod: failed to read '%s'\n", in_path);
+        return 1;
+    }
+    flow_pod_status_t st = flow_pod_parse_lean(g_cli_src, src_len, &g_cli_pod);
+    if (st.code != FLOW_POD_OK) {
+        fprintf(stderr, "pod: parse/layout error in '%s' at line %u (err=%u)\n", in_path, st.line,
+                (unsigned)st.code);
+        return 1;
+    }
+    if (strcmp(sub, "hash") == 0) {
+        printf("0x%016llX\n", (unsigned long long)g_cli_pod.abi_hash);
+        return 0;
+    }
+    if (strcmp(sub, "check") == 0) {
+        printf("  [FLOW-POD] %s PASS structs=%u hash=0x%016llX (lo=0x%08X hi=0x%08X)\n", in_path,
+               g_cli_pod.struct_count, (unsigned long long)g_cli_pod.abi_hash,
+               g_cli_pod.abi_hash_lo, g_cli_pod.abi_hash_hi);
+        return 0;
+    }
+
+    size_t out_len = 0U;
+    if (strcmp(lang, "c17") == 0) {
+        out_len = flow_pod_emit_c17(&g_cli_pod, prefix, g_cli_emit, sizeof(g_cli_emit));
+    } else if (strcmp(lang, "js") == 0) {
+        out_len = flow_pod_emit_js(&g_cli_pod, prefix, g_cli_emit, sizeof(g_cli_emit));
+    } else if (strcmp(lang, "ts") == 0) {
+        out_len = flow_pod_emit_ts(&g_cli_pod, prefix, g_cli_emit, sizeof(g_cli_emit));
+    } else {
+        fprintf(stderr, "pod emit: unsupported target '%s' (expected c17|js|ts)\n", lang);
+        return 2;
+    }
+    if (out_len == 0U) {
+        fprintf(stderr, "pod emit: output buffer overflow for '%s'\n", in_path);
+        return 1;
+    }
+    if (!cli_write_text_file(out_path, g_cli_emit, out_len)) {
+        fprintf(stderr, "pod emit: failed to write '%s'\n", out_path);
+        return 1;
+    }
+    return 0;
+}
+
 static void print_usage(FILE *fp) {
     fprintf(fp,
             "Usage:\n  flow verify <bundle.flow>\n  flow run <bundle.flow>\n"
+            "  flow pod <check|hash> <in.lean>\n"
+            "  flow pod emit <c17|js|ts> <in.lean> <out> [--prefix <NAME>]\n"
             "  flow schema <check|hash> <in.fspec>\n"
             "  flow schema fmt <in.fspec> [out.fspec|--check]\n"
             "  flow schema emit <c17|wgsl|smt2|lean> <in.fspec> <out> [--discharged]\n"
@@ -831,6 +951,9 @@ int main(int argc, char **argv) {
     if (argc >= 2 && (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)) {
         print_usage(stdout);
         return 0;
+    }
+    if (argc >= 3 && strcmp(argv[1], "pod") == 0) {
+        return cmd_pod(argc, argv);
     }
     if (argc >= 3 && strcmp(argv[1], "schema") == 0) {
         return cmd_schema(argc, argv);

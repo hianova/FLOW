@@ -10,6 +10,7 @@ core/   Layer 0 Freestanding Pure-GPR 64B Arithmetic & SEARU (no libc/malloc/SIM
         └─ core/lean/Flow/*.lean (Pure-Init mathematics, zero IO)
 
 sdk/    Layer 1 C17/WGSL/SMT2/Lean ABI/IR/Wire Toolchain & Fleet Utilities
+        ├─ flow_pod.h (Pure-Init Lean 4 flat POD ABI -> C17 _Static_assert + JS/TS DataView)
         ├─ flow_schema.h + flow_schema_emit.h (C17/C++20 0-memcpy ABI, WGSL, Z3 QF_LIA, Lean)
         ├─ flow_ir*.h + flow_wire_pack.h + flow_data_envelope.h ("FIR1"/"FIR2" & "FLWA" codecs)
         ├─ flow_sha256.h, flow_prim.h, flow_vm_ring0.h (Cap-VM), flow_lat4_holonomy_ring0.h, flow_norm_ring0.h, flow_inflate.h, flow_agent_guard_ring0.h, flow_obs_guard_ring0.h, flow_domain_cli.h
@@ -19,7 +20,7 @@ sdk/    Layer 1 C17/WGSL/SMT2/Lean ABI/IR/Wire Toolchain & Fleet Utilities
 
 tools/  flow_self_opt.c (Offline 0-ULP Horner & SEARU hyperparameter synthesis via `make self-opt`)
 
-tests/  test_searu_verify.c, test_domain_cli.c, test_flow_oracle.c, ir_schema_gate.{c,lean}, atlas_gate.lean
+tests/  test_searu_verify.c, test_domain_cli.c, test_flow_oracle.c, test_flow_pod.c, synth_pod.lean, ir_schema_gate.{c,lean}, atlas_gate.lean
 ```
 
 ## Build & Verification
@@ -43,6 +44,8 @@ make self-opt              # Builds build/flow_self_opt and regenerates core/flo
 
 ### Key CLI Commands (`build/flow`)
 
+- `flow pod check <in.lean>` / `flow pod hash <in.lean>` — Validate zero-import Pure-`Init` Lean 4 flat POD `structure` layout (strict natural alignment, zero implicit padding) and print deterministic FNV-1a-64 ABI hash.
+- `flow pod emit <c17|js|ts> <in.lean> <out> [--prefix <NAME>]` — Emit freestanding C17/C++20 `_Static_assert` header or zero-dependency JS/TS `DataView` ES module from a Pure-`Init` `.lean` POD spec.
 - `flow schema check <in.fspec>` — Parse & validate `[arena]`, `[spec]`, or `[contract]`, print deterministic FNV-1a-64 `SCHEMA_HASH`.
 - `flow schema fmt <in.fspec> [out.fspec|--check]` — 0-knob LL(1) canonical `.fspec` formatter with self-verified `SCHEMA_HASH` invariance.
 - `flow schema emit <c17|wgsl|smt2|lean> <in.fspec> <out> [--discharged]` — Emit C17 0-memcpy ABI/contract header, 32-bit WGSL, Z3 `QF_LIA` proof, or opt-in Lean certificate.

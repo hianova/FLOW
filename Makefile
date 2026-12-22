@@ -149,7 +149,7 @@ endef
 define GATE0_ISOLATION_CHECKS
 	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H|searu_mc|SEARU_MC' $(CORE_DIR)/*.h || \
 		(echo "ERROR: stdio, #ifdef SEARU_H, or MC synthesizer leaked into core/*.h!" >&2 && exit 1)
-	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H' $(SDK_DIR)/flow_prim.h $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_wire_pack.h $(SDK_DIR)/flow_data_envelope.h $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_builder.h $(SDK_DIR)/flow_sha256.h $(SDK_DIR)/flow_lat4_holonomy_ring0.h $(SDK_DIR)/flow_vm_ring0.h $(SDK_DIR)/flow_norm_ring0.h $(SDK_DIR)/flow_inflate.h $(SDK_DIR)/flow_agent_guard_ring0.h $(SDK_DIR)/flow_obs_guard_ring0.h $(SDK_DIR)/flow_schema.h $(SDK_DIR)/flow_schema_emit.h $(SDK_DIR)/flow_ir_asm.h $(SDK_DIR)/flow_ir_emit.h || \
+	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H' $(SDK_DIR)/flow_prim.h $(SDK_DIR)/flow_pod.h $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_wire_pack.h $(SDK_DIR)/flow_data_envelope.h $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_builder.h $(SDK_DIR)/flow_sha256.h $(SDK_DIR)/flow_lat4_holonomy_ring0.h $(SDK_DIR)/flow_vm_ring0.h $(SDK_DIR)/flow_norm_ring0.h $(SDK_DIR)/flow_inflate.h $(SDK_DIR)/flow_agent_guard_ring0.h $(SDK_DIR)/flow_obs_guard_ring0.h $(SDK_DIR)/flow_schema.h $(SDK_DIR)/flow_schema_emit.h $(SDK_DIR)/flow_ir_asm.h $(SDK_DIR)/flow_ir_emit.h || \
 		(echo "ERROR: host stdio.h or SEARU_H guard leaked into freestanding SDK header" >&2 && exit 1)
 	@! grep -Eiq '(^|[^a-zA-Z0-9])(Silicon|Quantum|Spatial|Market|TAIFEX|Sky130|Euv7|Sic800v|Flexbox|BeerLambert|Bloom|Hohfeld|Hume|Bilattice|Penumbra|straddle|posLots|netPnl|roundtripFriction|bidQ16|askQ16|maxQuote|kurtosis|contrast_ducking|GuardBatch|admitGuard)([^a-zA-Z0-9]|$$)' $(CORE_DIR)/*.h $(SDK_DIR)/*.h $(SDK_DIR)/*.c || \
 		(echo "ERROR: Domain-specific or domain-laundered identifier leaked into FLOW C core/sdk!" >&2 && exit 1)
@@ -253,13 +253,19 @@ $(BUILD_DIR)/flow_obs_guard_ring0_probe.o: $(SDK_DIR)/flow_obs_guard_ring0.h $(S
 	$(call CHECK_RING0_PURE_GPR,$@)
 	@if [ -x "$(AUDITOR_BIN)" ]; then "$(AUDITOR_BIN)" asm $@ --ring0-gate --strict || exit 1; fi
 
-ring0: $(BUILD_DIR)/flow_ring0.o $(BUILD_DIR)/searu_ring0.o $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/flow_cholesky_sdd_ring0.o $(BUILD_DIR)/flow_ir_wire_ring0.o $(BUILD_DIR)/flow_wire_pack_ring0.o $(BUILD_DIR)/flow_data_envelope_ring0.o $(BUILD_DIR)/flow_ir_ring0.o $(BUILD_DIR)/flow_ir_builder_ring0.o $(BUILD_DIR)/flow_sha256_ring0.o $(BUILD_DIR)/flow_schema_ring0.o $(BUILD_DIR)/flow_ir_asm_ring0.o $(BUILD_DIR)/flow_lat4_holonomy_ring0.o $(BUILD_DIR)/flow_vm_ring0.o $(BUILD_DIR)/flow_norm_ring0_probe.o $(BUILD_DIR)/flow_inflate_probe.o $(BUILD_DIR)/flow_agent_guard_ring0_probe.o $(BUILD_DIR)/flow_obs_guard_ring0_probe.o
+$(BUILD_DIR)/flow_pod_ring0.o: $(SDK_DIR)/flow_pod.h $(SDK_DIR)/flow_prim.h | $(BUILD_DIR)
+	printf '#include "flow_pod.h"\nsize_t flow_pod_ring0_probe(const char *src, size_t len, flow_pod_spec_t *sp, char *out, size_t cap);\nsize_t flow_pod_ring0_probe(const char *src, size_t len, flow_pod_spec_t *sp, char *out, size_t cap) { flow_pod_status_t st = flow_pod_parse_lean(src, len, sp); if (st.code != FLOW_POD_OK) { return 0U; } size_t n1 = flow_pod_emit_c17(sp, "RING0", out, cap); size_t n2 = flow_pod_emit_js(sp, "RING0", out, cap); size_t n3 = flow_pod_emit_ts(sp, "RING0", out, cap); return n1 + n2 + n3; }\n' | \
+		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -Wconversion -I$(SDK_DIR) -x c -c - -o $@
+	$(call CHECK_RING0_PURE_GPR,$@)
+	@if [ -x "$(AUDITOR_BIN)" ]; then "$(AUDITOR_BIN)" asm $@ --ring0-gate --strict || exit 1; fi
+
+ring0: $(BUILD_DIR)/flow_ring0.o $(BUILD_DIR)/searu_ring0.o $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/flow_cholesky_sdd_ring0.o $(BUILD_DIR)/flow_ir_wire_ring0.o $(BUILD_DIR)/flow_wire_pack_ring0.o $(BUILD_DIR)/flow_data_envelope_ring0.o $(BUILD_DIR)/flow_ir_ring0.o $(BUILD_DIR)/flow_ir_builder_ring0.o $(BUILD_DIR)/flow_sha256_ring0.o $(BUILD_DIR)/flow_schema_ring0.o $(BUILD_DIR)/flow_ir_asm_ring0.o $(BUILD_DIR)/flow_lat4_holonomy_ring0.o $(BUILD_DIR)/flow_vm_ring0.o $(BUILD_DIR)/flow_norm_ring0_probe.o $(BUILD_DIR)/flow_inflate_probe.o $(BUILD_DIR)/flow_agent_guard_ring0_probe.o $(BUILD_DIR)/flow_obs_guard_ring0_probe.o $(BUILD_DIR)/flow_pod_ring0.o
 	@rm -rf $(BUILD_DIR)/no_opt_probe && mkdir -p $(BUILD_DIR)/no_opt_probe && cp $(CORE_DIR)/flow.h $(BUILD_DIR)/no_opt_probe/
 	@if (cd $(BUILD_DIR)/no_opt_probe && printf '#include "flow.h"\n' | $(CC) -std=c17 -I. -x c -fsyntax-only - 2>/dev/null); then rm -rf $(BUILD_DIR)/no_opt_probe; echo "ERROR: flow.h silently compiled without flow_opt_params.h!" >&2; exit 1; fi
 	@rm -rf $(BUILD_DIR)/no_opt_probe
 	@echo "=== [Gate 1] Freestanding Core & IR Pure-GPR Gate (0 undef, 0 branches, 0 udiv, 0 BLR, 0 FPU/SIMD) ==="
 
-$(BUILD_DIR)/flow: $(SDK_DIR)/flow_cli.c $(CORE_DIR)/flow.h $(CORE_DIR)/flow_schema_rt.h $(CORE_DIR)/searu.h $(CORE_DIR)/flow_opt_params.h $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_wire_pack.h $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_io.h $(SDK_DIR)/flow_schema.h $(SDK_DIR)/flow_schema_emit.h $(SDK_DIR)/flow_ir_asm.h $(SDK_DIR)/flow_ir_emit.h $(BUILD_DIR)/libsearu.a | $(BUILD_DIR)
+$(BUILD_DIR)/flow: $(SDK_DIR)/flow_cli.c $(CORE_DIR)/flow.h $(CORE_DIR)/flow_schema_rt.h $(CORE_DIR)/searu.h $(CORE_DIR)/flow_opt_params.h $(SDK_DIR)/flow_ir_wire.h $(SDK_DIR)/flow_wire_pack.h $(SDK_DIR)/flow_ir.h $(SDK_DIR)/flow_ir_io.h $(SDK_DIR)/flow_schema.h $(SDK_DIR)/flow_schema_emit.h $(SDK_DIR)/flow_ir_asm.h $(SDK_DIR)/flow_ir_emit.h $(SDK_DIR)/flow_pod.h $(SDK_DIR)/flow_prim.h $(BUILD_DIR)/libsearu.a | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -mgeneral-regs-only -fsanitize=signed-integer-overflow,shift,bounds,null,return,unreachable -fsanitize-trap=all -DSEARU_EXPORT_RING0=1 -DSEARU_EXPORT_SOLVERS=1 -I$(CORE_DIR) -I$(SDK_DIR) $(SDK_DIR)/flow_cli.c $(BUILD_DIR)/libsearu.a -o $@
 	@! nm -u $@ | grep -Eq '(^|[^A-Za-z0-9_])(_?malloc|_?calloc|_?realloc|_?free|_?strtod|_?strtof|_?atof)(@|$$)' || \
 		(echo "ERROR: Heap or float symbol leaked into universal flow CLI!" && nm -u $@ && exit 1)
@@ -370,7 +376,15 @@ test-zero-lean: all ring0 oracle $(BUILD_DIR)/test_searu_verify
 		(echo "ERROR: Undefined symbols in freestanding flow_arena_common_ring0.o!" >&2 && exit 1)
 	@printf '#include "flow_ir_wire.h"\n#include "flow_wire_pack.h"\n#include "flow_data_envelope.h"\nint wire_cpp20_probe(void) { return (int)FLOW_IR_WIRE_BYTES(23U, 5U, 4U, 18U, 0U) + (int)flow_arena_pack_max_bytes(4U) + (int)sizeof(flow_data_env_hdr_t); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(SDK_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_wire_probe.o
-	@printf '#include "flow_ir_builder.h"\n#include "flow_ir_io.h"\n#include "flow_prim.h"\n#include "flow_lat4_holonomy_ring0.h"\n#include "flow_vm_ring0.h"\n#include "flow_norm_ring0.h"\n#include "flow_inflate.h"\n#include "flow_agent_guard_ring0.h"\n#include "flow_obs_guard_ring0.h"\n#include "flow_schema.h"\n#include "flow_schema_emit.h"\n#include "flow_ir_asm.h"\n#include "flow_ir_emit.h"\n#include "synth_arena_abi.h"\n#include "synth_bundle_abi.h"\n#include "synth_contract_abi.h"\nint sdk_cpp20_probe(void) { return (int)sizeof(synth_pkt_t) + (int)sizeof(synth_arena_t) + (int)sizeof(synth_bundle_abi_t) + (int)flow_contract_synth_transfer_pre_holds(10, 5, 5) + (int)sizeof(flow_ir_prog_t) + (int)sizeof(flow_ir_builder_ws_t) + (int)sizeof(flow_sha256_ctx_t) + (int)sizeof(flow_arena_spec_t) + (int)sizeof(flow_bundle_spec_t) + (int)sizeof(flow_contract_spec_t) + (int)sizeof(flow_ir_asm_ctx_t) + (int)sizeof(flow_wire_rec4_t) + (int)sizeof(flow_vm_t) + (int)sizeof(flow_norm_stats_t) + (int)sizeof(flow_ag_lease_t) + (int)sizeof(flow_obs_guard_t) + (int)flow_adler32(nullptr, 0U) + (int)flow_lat4_flip(1U) + (int)flow_z4_cycle3(1U, 2U, 3U); }\n' | \
+	@./$(BUILD_DIR)/flow pod check tests/synth_pod.lean
+	@./$(BUILD_DIR)/flow pod hash tests/synth_pod.lean | grep -Eq '^0x[0-9A-F]{16}$$'
+	@./$(BUILD_DIR)/flow pod emit c17 tests/synth_pod.lean $(BUILD_DIR)/ir_gate/synth_pod_abi.h --prefix SYNTH_POD
+	@./$(BUILD_DIR)/flow pod emit js tests/synth_pod.lean $(BUILD_DIR)/ir_gate/synth_pod_abi.mjs --prefix SYNTH_POD
+	@./$(BUILD_DIR)/flow pod emit ts tests/synth_pod.lean $(BUILD_DIR)/ir_gate/synth_pod_abi.ts --prefix SYNTH_POD
+	@printf '#include "synth_pod_abi.h"\nuint32_t synth_pod_probe(const synth_header_t *h, const synth_frame_t *f);\nuint32_t synth_pod_probe(const synth_header_t *h, const synth_frame_t *f) { return h->seq_u32 + (uint32_t)f->samples[0] + SYNTH_POD_ABI_HASH_LO + SYNTH_POD_ABI_HASH_HI; }\n' | \
+		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(BUILD_DIR)/ir_gate -x c -c - -o $(BUILD_DIR)/ir_gate/synth_pod_ring0.o
+	$(call CHECK_RING0_PURE_GPR,$(BUILD_DIR)/ir_gate/synth_pod_ring0.o)
+	@printf '#include "flow_ir_builder.h"\n#include "flow_ir_io.h"\n#include "flow_prim.h"\n#include "flow_pod.h"\n#include "flow_lat4_holonomy_ring0.h"\n#include "flow_vm_ring0.h"\n#include "flow_norm_ring0.h"\n#include "flow_inflate.h"\n#include "flow_agent_guard_ring0.h"\n#include "flow_obs_guard_ring0.h"\n#include "flow_schema.h"\n#include "flow_schema_emit.h"\n#include "flow_ir_asm.h"\n#include "flow_ir_emit.h"\n#include "synth_arena_abi.h"\n#include "synth_bundle_abi.h"\n#include "synth_contract_abi.h"\n#include "synth_pod_abi.h"\nint sdk_cpp20_probe(void) { return (int)sizeof(synth_pkt_t) + (int)sizeof(synth_arena_t) + (int)sizeof(synth_bundle_abi_t) + (int)sizeof(synth_header_t) + (int)sizeof(synth_frame_t) + (int)sizeof(flow_pod_spec_t) + (int)flow_contract_synth_transfer_pre_holds(10, 5, 5) + (int)sizeof(flow_ir_prog_t) + (int)sizeof(flow_ir_builder_ws_t) + (int)sizeof(flow_sha256_ctx_t) + (int)sizeof(flow_arena_spec_t) + (int)sizeof(flow_bundle_spec_t) + (int)sizeof(flow_contract_spec_t) + (int)sizeof(flow_ir_asm_ctx_t) + (int)sizeof(flow_wire_rec4_t) + (int)sizeof(flow_vm_t) + (int)sizeof(flow_norm_stats_t) + (int)sizeof(flow_ag_lease_t) + (int)sizeof(flow_obs_guard_t) + (int)flow_adler32(nullptr, 0U) + (int)flow_lat4_flip(1U) + (int)flow_z4_cycle3(1U, 2U, 3U); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -iquote $(SDK_DIR) -I$(BUILD_DIR)/ir_gate -c - -o $(BUILD_DIR)/ir_gate/cpp_sdk_probe.o
 	@$(CC) $(SEARU_LIB_CFLAGS) -fno-jump-tables -mstack-probe-size=65536 -DIR_GATE_DIR=\"$(BUILD_DIR)/ir_gate\" -I$(CORE_DIR) -I$(SDK_DIR) -I$(BUILD_DIR)/ir_gate -c tests/ir_schema_gate.c -o $(BUILD_DIR)/ir_gate/ir_test.o
 	@! objdump -d $(BUILD_DIR)/ir_gate/ir_test.o | grep -Eq '[[:space:]](blr|br|udiv|sdiv)[[:space:]]' || (echo "ERROR: Forbidden br/blr/div in flow_ir!" >&2 && exit 1)
@@ -380,6 +394,12 @@ test-zero-lean: all ring0 oracle $(BUILD_DIR)/test_searu_verify
 	@$(BUILD_DIR)/ir_gate/test_domain_cli
 	@$(CC) $(CFLAGS) -Wconversion -iquote $(SDK_DIR) tests/test_flow_sdk_absorbed.c -o $(BUILD_DIR)/ir_gate/test_flow_sdk_absorbed
 	@$(BUILD_DIR)/ir_gate/test_flow_sdk_absorbed
+	@$(CC) $(CFLAGS) -Wconversion -DSYNTH_POD_ABI_HEADER=\"synth_pod_abi.h\" -iquote $(SDK_DIR) -I$(BUILD_DIR)/ir_gate tests/test_flow_pod.c -o $(BUILD_DIR)/ir_gate/test_flow_pod
+	@$(BUILD_DIR)/ir_gate/test_flow_pod
+	@if [ -x "$(AUDITOR_BIN)" ]; then \
+		out="$$("$(AUDITOR_BIN)" bug --check-nsw --strict -DSYNTH_POD_ABI_HEADER=\"synth_pod_abi.h\" -I$(SDK_DIR) -I$(BUILD_DIR)/ir_gate tests/test_flow_pod.c)" || exit 1; \
+		printf '%s\n' "$$out" | grep -Eq 'compiled=1 skipped=0 .* findings=0$$' || (echo "ERROR: Auditor NSW check failed on tests/test_flow_pod.c: $$out" >&2 && exit 1); \
+	fi
 	@if [ -x "$(AUDITOR_BIN)" ]; then $(MAKE) bug-check; else echo "  [Auditor-Bug] auditor not found, skipped"; fi
 	@echo "================================================================================"
 	@echo "   ALL FLOW v$(FLOW_VERSION) ZERO-LEAN VERIFICATION GATES PASSED"
@@ -466,6 +486,7 @@ install: $(ALL_DEPS)
 	install -m 644 $(CORE_DIR)/flow_arena_common.h $(DESTDIR)$(PREFIX)/include/flow/core/flow_arena_common.h
 	install -m 644 $(CORE_DIR)/searu.h $(DESTDIR)$(PREFIX)/include/flow/core/searu.h
 	install -m 644 $(SDK_DIR)/flow_prim.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_prim.h
+	install -m 644 $(SDK_DIR)/flow_pod.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_pod.h
 	install -m 644 $(SDK_DIR)/flow_ir_wire.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_ir_wire.h
 	install -m 644 $(SDK_DIR)/flow_wire_pack.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_wire_pack.h
 	install -m 644 $(SDK_DIR)/flow_data_envelope.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_data_envelope.h
