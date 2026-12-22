@@ -1,45 +1,50 @@
 # FLOW (v10.2.0)
 
-**FLOW** is a freestanding, zero-allocation, Pure-GPR 64-byte (`flow_cell = uint64_t[8]`) algebraic & verification substrate featuring a **Lean-free default toolchain**, SMT-LIB2 (`Z3`) formal miter equivalence proofs, WGSL 32-bit emission, SEARU GF(2)/AIG circuit synthesis, and compact `"FIR2"` / `"FLWA"` wire codecs.
+**FLOW** is a freestanding, zero-allocation, Pure-GPR 64-byte (`flow_cell = uint64_t[8]`) algebraic & verification substrate featuring a **zero-Lean, zero-Python default toolchain**, Lean 4 flat POD ABI emission (`flow pod`), SEARU GF(2)/AIG circuit synthesis, and a frozen legacy transition layer for downstream `.fspec` / `"FIR1"` / `"FIR2"` / `"FLWA"` consumers.
 
 ## Architecture (`v10.2.0`)
 
-```
-core/   Layer 0 Freestanding Pure-GPR 64B Arithmetic & SEARU (no libc/malloc/SIMD)
-        ├─ flow.h, searu.h, flow_cholesky_sdd.h, flow_schema_rt.h, flow_arena_common.h, flow_opt_params.h
-        └─ core/lean/Flow/*.lean (Pure-Init mathematics, zero IO)
+### 1. Active Layer 0 — Core (`core/`, `tools/`)
+Freestanding Pure-GPR 64-byte arithmetic, SDD Cholesky lower-bound certificates, and SEARU circuit synthesis (no libc/malloc/SIMD):
+- `core/flow.h`, `core/searu.h`, `core/flow_cholesky_sdd.h`, `core/flow_opt_params.h`, `core/flow_schema_rt.h`, `core/flow_arena_common.h`
+- `tools/flow_self_opt.c` — Offline 0-ULP Horner & SEARU hyperparameter synthesis via `make self-opt`
+- `core/lean/Flow/*.lean` — Pure-`Init` mathematics (zero IO, zero codegen)
 
-sdk/    Layer 1 C17/WGSL/SMT2/Lean ABI/IR/Wire Toolchain & Fleet Utilities
-        ├─ flow_pod.h (Pure-Init Lean 4 flat POD ABI -> C17 _Static_assert + JS/TS DataView)
-        ├─ flow_schema.h + flow_schema_emit.h (C17/C++20 0-memcpy ABI, WGSL, Z3 QF_LIA, Lean)
-        ├─ flow_ir*.h + flow_wire_pack.h + flow_data_envelope.h ("FIR1"/"FIR2" & "FLWA" codecs)
-        ├─ flow_sha256.h, flow_prim.h, flow_vm_ring0.h (Cap-VM), flow_lat4_holonomy_ring0.h, flow_norm_ring0.h, flow_inflate.h, flow_agent_guard_ring0.h, flow_obs_guard_ring0.h, flow_domain_cli.h
-        ├─ flow_cli.c -> build/flow (Pure-C17 zero-heap CLI)
-        ├─ flow_ingest.py (Shared FLWA 40B Python encoder/decoder)
-        └─ sdk/lean/{Flow.lean, Flow/*.lean} (Emit, Schema, Morphism, Canonical)
+### 2. Active Layer 1 — WASM/POD SDK (`sdk/`)
+Freestanding Ring-0 primitives, Pure-`Init` Lean 4 flat POD ABI compiler, and capability/guard kernels backing `civil` pure-WASM & `nature` engines:
+- `sdk/flow_pod.h` (`flow pod`) — Pure-`Init` Lean 4 flat POD `structure` validator & emitter (`C17` `_Static_assert` header + zero-dependency `JS`/`TS` `DataView` ES modules)
+- `sdk/flow_prim.h`, `sdk/flow_sha256.h` — Shared freestanding Ring-0 primitives & SHA-256
+- `sdk/flow_vm_ring0.h` — Pure-GPR Capability Micro-VM
+- `sdk/flow_agent_guard_ring0.h`, `sdk/flow_obs_guard_ring0.h`, `sdk/flow_norm_ring0.h`, `sdk/flow_lat4_holonomy_ring0.h` — Ring-0 guard, ingestion scrubber, and Z4/V4 lattice holonomy kernels
+- `sdk/flow_cli.c` → `build/flow` — Pure-C17 zero-heap CLI
 
-tools/  flow_self_opt.c (Offline 0-ULP Horner & SEARU hyperparameter synthesis via `make self-opt`)
+### 3. Legacy Transition Layer (Frozen for Downstream Compatibility)
+Preserved intact for sibling repos (`Crystal`, `ECON`, `ROBO`) and gated via `make legacy-ir-gate`:
+- `.fspec` schema compiler: `sdk/flow_schema.h`, `sdk/flow_schema_emit.h`
+- `"FIR1"` / `"FIR2"` SSA IR & `"FLWA"` wire codecs: `sdk/flow_ir.h`, `sdk/flow_ir_wire.h`, `sdk/flow_ir_builder.h`, `sdk/flow_ir_io.h`, `sdk/flow_ir_asm.h`, `sdk/flow_ir_emit.h`, `sdk/flow_wire_pack.h`, `sdk/flow_data_envelope.h`
+- Host CLI & Python wire helpers: `sdk/flow_domain_cli.h`, `sdk/flow_ingest.py`
+- Opt-in Lean emitters: `sdk/lean/Flow.lean`, `sdk/lean/Flow/*.lean`
 
-tests/  test_searu_verify.c, test_domain_cli.c, test_flow_oracle.c, test_flow_pod.c, synth_pod.lean, ir_schema_gate.{c,lean}, atlas_gate.lean
-```
+### Tests (`tests/`)
+- `tests/test_searu_verify.c` — Layer 0 `flow.h` / `searu.h` self-verification
+- `tests/test_flow_pod.c`, `tests/synth_pod.lean` — Layer 1 `flow_pod.h` C17/JS/TS emit & fail-closed matrix
+- `tests/test_flow_sdk.c` — Consolidated Layer 1 FLWA envelope, sparse wire pack, `rec4`, and `flow_domain_cli.h` suite
+- `tests/test_flow_sdk_absorbed.c` — Absorbed Ring-0 SDK (`flow_norm_ring0`, `flow_agent_guard_ring0`, `flow_obs_guard_ring0`)
+- `tests/ir_schema_gate.c`, `tests/zero_lean_gate_gen.c`, `tests/synth_*.{fspec,fasm}` — Legacy transition gate fixtures
 
 ## Build & Verification
 
-### Zero-Lean Default Build (CI Primary Track)
+### Zero-Lean Default Build & Verification (Zero `.olean`, Zero Python)
 
 ```sh
-make all LEAN=false        # Compiles libsearu.a and build/flow
-make test LEAN=false       # Runs Gate 0-5 (Ring-0 nm/objdump, FLWA oracles, test_searu_verify, schema, FIR/Z3)
-```
-
-### Opt-In & Incremental Lean 4 Verification
-
-```sh
-make lean                  # Builds Flow.olean for downstream repos
-make test-lean             # Full Lean verification + leanchecker + 0 sorryAx audit + C17/Lean SCHEMA_HASH parity
-make fast-verify           # Incremental build + leanchecker stamp checks + test_searu_verify
-make verify                # Alias for test-lean (strict full verification)
-make self-opt              # Builds build/flow_self_opt and regenerates core/flow_opt_params.h + runs full test
+make all                   # Compiles build/libsearu.a and build/flow
+make ring0                 # Freestanding Pure-GPR nm/objdump + auditor asm --ring0-gate
+make test                  # Runs test-zero-lean (Gate 0-4, legacy-ir-gate, flow pod, bug-check)
+make verify                # Alias for test-zero-lean
+make bug-check             # Runs auditor bug --check-nsw --strict on all 5 Layer-1 C files
+make legacy-ir-gate        # Runs legacy .fspec / .fasm / FIR / FLWA / Z3 transition gate
+make self-opt              # Builds build/flow_self_opt, updates core/flow_opt_params.h + runs make test
+make lean                  # Opt-in: builds build/lean/Flow.olean for downstream repos
 ```
 
 ### Key CLI Commands (`build/flow`)

@@ -1,13 +1,11 @@
 /* SPDX-License-Identifier: MIT */
 #include "flow_agent_guard_ring0.h"
-#include "flow_inflate.h"
 #include "flow_norm_ring0.h"
 #include "flow_obs_guard_ring0.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 static int check(bool cond, const char *msg) {
@@ -16,16 +14,6 @@ static int check(bool cond, const char *msg) {
         return 1;
     }
     return 0;
-}
-
-static uint32_t ref_adler32(const uint8_t *buf, size_t len) {
-    uint32_t s1 = 1U;
-    uint32_t s2 = 0U;
-    for (size_t i = 0U; i < len; i++) {
-        s1 = (s1 + (uint32_t)buf[i]) % 65521U;
-        s2 = (s2 + s1) % 65521U;
-    }
-    return (s2 << 16U) | s1;
 }
 
 static int test_flow_norm(void) {
@@ -100,115 +88,6 @@ static int test_flow_norm(void) {
     }
 
     printf("  [PASS] T1 flow_norm_ring0\n");
-    return 0;
-}
-
-static int test_flow_inflate(void) {
-    /* 1. Adler-32: known vector + large buffer exercising shift-fold 65521 reduction */
-    const uint8_t wiki[] = "Wikipedia";
-    if (check(flow_adler32(wiki, sizeof(wiki) - 1U) == UINT32_C(0x11E60398),
-              "adler32 Wikipedia") ||
-        check(flow_crc32((const uint8_t *)"123456789", 9U) == UINT32_C(0xCBF43926),
-              "crc32 123456789")) {
-        return 1;
-    }
-
-    const size_t big_n = 16384U;
-    uint8_t *big = (uint8_t *)malloc(big_n);
-    if (check(big != NULL, "malloc big buffer")) {
-        return 1;
-    }
-    for (size_t i = 0U; i < big_n; i++) {
-        big[i] = (uint8_t)(((i * 37U) + 19U) & 0xFFU);
-    }
-    uint32_t got_adler = flow_adler32(big, big_n);
-    uint32_t want_adler = ref_adler32(big, big_n);
-    free(big);
-    if (check(got_adler == want_adler, "adler32 16KB shift-fold matches mod 65521 reference")) {
-        return 1;
-    }
-
-    /* 2. flow_inflate_raw: uncompressed (BTYPE=0), fixed Huffman (BTYPE=1), dynamic (BTYPE=2) */
-    const uint8_t raw_stored[] = {0x01U, 0x05U, 0x00U, 0xFAU, 0xFFU, 'h', 'e', 'l', 'l', 'o'};
-    const uint8_t raw_fixed[] = {0xCBU, 0x48U, 0xCDU, 0xC9U, 0xC9U, 0x07U, 0x00U};
-    const uint8_t raw_dyn[] = {0x05U, 0xC0U, 0x01U, 0x09U, 0x00U, 0x00U, 0x00U, 0x80U,
-                               0xA0U, 0x6DU, 0xF6U, 0x7FU, 0x54U, 0x4AU, 0x03U};
-    uint8_t out[64];
-    size_t out_len = 0U;
-
-    if (check(flow_inflate_raw(raw_stored, sizeof(raw_stored), out, sizeof(out), &out_len) &&
-                  out_len == 5U && memcmp(out, "hello", 5U) == 0U,
-              "inflate_raw BTYPE=0 stored") ||
-        check(flow_inflate_raw(raw_fixed, sizeof(raw_fixed), out, sizeof(out), &out_len) &&
-                  out_len == 5U && memcmp(out, "hello", 5U) == 0U,
-              "inflate_raw BTYPE=1 fixed Huffman") ||
-        check(flow_inflate_raw(raw_dyn, sizeof(raw_dyn), out, sizeof(out), &out_len) &&
-                  out_len == 4U && memcmp(out, "ABAB", 4U) == 0U,
-              "inflate_raw BTYPE=2 dynamic Huffman")) {
-        return 1;
-    }
-
-    /* 3. flow_inflate_zlib: valid + FCHECK (% 31) failure + bad Adler-32 rejection */
-    uint8_t z_hello[] = {0x78U, 0x9CU, 0xCBU, 0x48U, 0xCDU, 0xC9U, 0xC9U,
-                         0x07U, 0x00U, 0x06U, 0x2CU, 0x02U, 0x15U};
-    if (check(flow_inflate_zlib(z_hello, sizeof(z_hello), out, sizeof(out), &out_len) &&
-                  out_len == 5U && memcmp(out, "hello", 5U) == 0U,
-              "inflate_zlib hello")) {
-        return 1;
-    }
-    uint8_t z_bad_fcheck[sizeof(z_hello)];
-    memcpy(z_bad_fcheck, z_hello, sizeof(z_hello));
-    z_bad_fcheck[1] ^= 0x01U;
-    uint8_t z_bad_adler[sizeof(z_hello)];
-    memcpy(z_bad_adler, z_hello, sizeof(z_hello));
-    z_bad_adler[sizeof(z_bad_adler) - 1U] ^= 0x01U;
-    if (check(!flow_inflate_zlib(z_bad_fcheck, sizeof(z_bad_fcheck), out, sizeof(out), &out_len),
-              "reject bad zlib FCHECK (% 31)") ||
-        check(!flow_inflate_zlib(z_bad_adler, sizeof(z_bad_adler), out, sizeof(out), &out_len),
-              "reject bad zlib Adler-32")) {
-        return 1;
-    }
-
-    /* 4. flow_zip_extract_member: stored + deflated + missing/traversal rejection */
-    const uint8_t zip_pkg[238] = {
-        0x50U, 0x4BU, 0x03U, 0x04U, 0x14U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U,
-        0x00U, 0x00U, 0x86U, 0xA6U, 0x10U, 0x36U, 0x05U, 0x00U, 0x00U, 0x00U, 0x05U, 0x00U,
-        0x00U, 0x00U, 0x0AU, 0x00U, 0x00U, 0x00U, 0x73U, 0x74U, 0x6FU, 0x72U, 0x65U, 0x64U,
-        0x2EU, 0x74U, 0x78U, 0x74U, 0x68U, 0x65U, 0x6CU, 0x6CU, 0x6FU, 0x50U, 0x4BU, 0x03U,
-        0x04U, 0x14U, 0x00U, 0x00U, 0x00U, 0x08U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x12U,
-        0xE7U, 0x42U, 0x00U, 0x0FU, 0x00U, 0x00U, 0x00U, 0x04U, 0x00U, 0x00U, 0x00U, 0x0CU,
-        0x00U, 0x00U, 0x00U, 0x64U, 0x65U, 0x66U, 0x6CU, 0x61U, 0x74U, 0x65U, 0x64U, 0x2EU,
-        0x74U, 0x78U, 0x74U, 0x05U, 0xC0U, 0x01U, 0x09U, 0x00U, 0x00U, 0x00U, 0x80U, 0xA0U,
-        0x6DU, 0xF6U, 0x7FU, 0x54U, 0x4AU, 0x03U, 0x50U, 0x4BU, 0x01U, 0x02U, 0x14U, 0x00U,
-        0x14U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x86U, 0xA6U,
-        0x10U, 0x36U, 0x05U, 0x00U, 0x00U, 0x00U, 0x05U, 0x00U, 0x00U, 0x00U, 0x0AU, 0x00U,
-        0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U,
-        0x00U, 0x00U, 0x00U, 0x00U, 0x73U, 0x74U, 0x6FU, 0x72U, 0x65U, 0x64U, 0x2EU, 0x74U,
-        0x78U, 0x74U, 0x50U, 0x4BU, 0x01U, 0x02U, 0x14U, 0x00U, 0x14U, 0x00U, 0x00U, 0x00U,
-        0x08U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x12U, 0xE7U, 0x42U, 0x00U, 0x0FU, 0x00U,
-        0x00U, 0x00U, 0x04U, 0x00U, 0x00U, 0x00U, 0x0CU, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U,
-        0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x2DU, 0x00U, 0x00U, 0x00U,
-        0x64U, 0x65U, 0x66U, 0x6CU, 0x61U, 0x74U, 0x65U, 0x64U, 0x2EU, 0x74U, 0x78U, 0x74U,
-        0x50U, 0x4BU, 0x05U, 0x06U, 0x00U, 0x00U, 0x00U, 0x00U, 0x02U, 0x00U, 0x02U, 0x00U,
-        0x72U, 0x00U, 0x00U, 0x00U, 0x66U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U};
-    if (check(flow_zip_extract_member(zip_pkg, sizeof(zip_pkg), "stored.txt", out, sizeof(out),
-                                      &out_len) &&
-                  out_len == 5U && memcmp(out, "hello", 5U) == 0U,
-              "zip extract stored.txt") ||
-        check(flow_zip_extract_member(zip_pkg, sizeof(zip_pkg), "deflated.txt", out, sizeof(out),
-                                      &out_len) &&
-                  out_len == 4U && memcmp(out, "ABAB", 4U) == 0U,
-              "zip extract deflated.txt") ||
-        check(!flow_zip_extract_member(zip_pkg, sizeof(zip_pkg), "missing.txt", out, sizeof(out),
-                                       &out_len),
-              "zip reject missing member") ||
-        check(!flow_zip_extract_member(zip_pkg, sizeof(zip_pkg), "../etc/passwd", out, sizeof(out),
-                                       &out_len),
-              "zip reject traversal member")) {
-        return 1;
-    }
-
-    printf("  [PASS] T2 flow_inflate\n");
     return 0;
 }
 
@@ -317,7 +196,7 @@ static int test_flow_agent_guard(void) {
         return 1;
     }
 
-    printf("  [PASS] T3 flow_agent_guard_ring0\n");
+    printf("  [PASS] T2 flow_agent_guard_ring0\n");
     return 0;
 }
 
@@ -366,16 +245,15 @@ static int test_flow_obs_guard(void) {
         return 1;
     }
 
-    printf("  [PASS] T4 flow_obs_guard_ring0\n");
+    printf("  [PASS] T3 flow_obs_guard_ring0\n");
     return 0;
 }
 
 int main(void) {
     printf("Running FLOW absorbed SDK tests...\n");
-    if (test_flow_norm() != 0 || test_flow_inflate() != 0 || test_flow_agent_guard() != 0 ||
-        test_flow_obs_guard() != 0) {
+    if (test_flow_norm() != 0 || test_flow_agent_guard() != 0 || test_flow_obs_guard() != 0) {
         return 1;
     }
-    printf("FLOW_SDK_ABSORBED_PASS (4/4)\n");
+    printf("FLOW_SDK_ABSORBED_PASS (3/3)\n");
     return 0;
 }
