@@ -8,7 +8,6 @@
 Freestanding Pure-GPR 64-byte arithmetic, SDD Cholesky lower-bound certificates, and SEARU circuit synthesis (no libc/malloc/SIMD):
 - `core/flow.h`, `core/searu.h`, `core/flow_cholesky_sdd.h`, `core/flow_opt_params.h`
 - `tools/flow_self_opt.c` — Offline 0-ULP Horner & SEARU hyperparameter synthesis via `make self-opt`
-- `core/lean/Flow/*.lean` — Pure-`Init` mathematics (zero IO, zero codegen)
 
 ### 2. Layer 1 — WASM/POD & Wire/IR SDK (`sdk/`)
 Freestanding Ring-0 primitives, Pure-`Init` Lean 4 flat POD ABI compiler, capability/guard kernels, and wire/IR codecs backing `civil` pure-WASM & `nature` engines:
@@ -18,7 +17,11 @@ Freestanding Ring-0 primitives, Pure-`Init` Lean 4 flat POD ABI compiler, capabi
 - `sdk/flow_agent_guard_ring0.h`, `sdk/flow_obs_guard_ring0.h`, `sdk/flow_norm_ring0.h`, `sdk/flow_lat4_holonomy_ring0.h` — Ring-0 guard, ingestion scrubber, and Z4/V4 lattice holonomy kernels
 - `sdk/flow_ir.h`, `sdk/flow_ir_wire.h`, `sdk/flow_ir_builder.h`, `sdk/flow_ir_io.h`, `sdk/flow_wire_pack.h`, `sdk/flow_data_envelope.h` — Freestanding `"FIR1"`/`"FIR2"` IR, `"FLWA"` sparse arena/data envelope, and `rec4` codecs
 - `sdk/flow_cli.c` → `build/flow` — Pure-C17 zero-heap CLI (`pod`, `arena`, `verify`, `run`)
-- `sdk/lean/Flow.lean`, `sdk/lean/Flow/*.lean` — Opt-in Lean modules for downstream repos
+
+### 3. Lean 4 Modules (`Flow.lean`, `Flow/*.lean`)
+Standard single-level Lean 4 root matching `INFO/Info/`, `MATH/Math/`, and `SOUND/Sound/` (opt-in `.olean` build via `make lean`):
+- Pure-`Init` mathematics (statically isolated from `IO` and SDK imports by `GATE0_ISOLATION_CHECKS`): `Core`, `BitAlgebra`, `Bundle`, `Interval`, `FiniteSum`, `CholeskySDD`, `ParityCAR`, `Math`
+- Downstream engineering modules: `Emit`, `Schema`, `Morphism`, `Canonical`, `Sdk`
 
 ### Tests (`tests/`)
 - `tests/test_searu_verify.c` — Layer 0 `flow.h` / `searu.h` self-verification

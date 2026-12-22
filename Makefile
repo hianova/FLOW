@@ -13,8 +13,7 @@ PREFIX ?= /usr/local
 
 CORE_DIR := core
 SDK_DIR := sdk
-CORE_LEAN_DIR := $(CORE_DIR)/lean
-SDK_LEAN_DIR := $(SDK_DIR)/lean
+LEAN_ROOT := .
 
 BUILD_DIR := build
 OLEAN_DIR := $(BUILD_DIR)/lean
@@ -35,9 +34,9 @@ SEARU_LIB_CFLAGS := -std=c17 -mgeneral-regs-only \
 CORE_LEAN_NAMES := Core BitAlgebra Bundle Interval FiniteSum CholeskySDD ParityCAR Math
 SDK_LEAN_NAMES := Emit Schema Morphism Canonical Sdk
 
-CORE_LEAN_SRCS := $(patsubst %,$(CORE_LEAN_DIR)/Flow/%.lean,$(CORE_LEAN_NAMES))
-SDK_LEAN_SRCS := $(patsubst %,$(SDK_LEAN_DIR)/Flow/%.lean,$(SDK_LEAN_NAMES))
-ALL_LEAN_SRCS := $(CORE_LEAN_SRCS) $(SDK_LEAN_SRCS) $(SDK_LEAN_DIR)/Flow.lean
+CORE_LEAN_SRCS := $(patsubst %,Flow/%.lean,$(CORE_LEAN_NAMES))
+SDK_LEAN_SRCS := $(patsubst %,Flow/%.lean,$(SDK_LEAN_NAMES))
+ALL_LEAN_SRCS := $(CORE_LEAN_SRCS) $(SDK_LEAN_SRCS) Flow.lean
 
 CORE_OLEANS := $(patsubst %,$(OLEAN_DIR)/Flow/%.olean,$(CORE_LEAN_NAMES))
 SDK_OLEANS := $(patsubst %,$(OLEAN_DIR)/Flow/%.olean,$(SDK_LEAN_NAMES))
@@ -61,51 +60,51 @@ $(BUILD_DIR):
 $(OLEAN_DIR)/Flow:
 	@mkdir -p $(OLEAN_DIR)/Flow
 
-# --- Layer 0 (`core/lean`): Pure Mathematics (zero IO, zero codegen) ---
+# --- Pure Mathematics Lean Modules (zero IO, zero codegen) ---
 
-$(OLEAN_DIR)/Flow/Core.olean: $(CORE_LEAN_DIR)/Flow/Core.lean | $(OLEAN_DIR)/Flow
-	$(LEAN_BIN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
+$(OLEAN_DIR)/Flow/Core.olean: Flow/Core.lean | $(OLEAN_DIR)/Flow
+	$(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
 
-$(OLEAN_DIR)/Flow/BitAlgebra.olean: $(CORE_LEAN_DIR)/Flow/BitAlgebra.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
+$(OLEAN_DIR)/Flow/BitAlgebra.olean: Flow/BitAlgebra.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
 
-$(OLEAN_DIR)/Flow/Bundle.olean: $(CORE_LEAN_DIR)/Flow/Bundle.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
+$(OLEAN_DIR)/Flow/Bundle.olean: Flow/Bundle.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
 
-$(OLEAN_DIR)/Flow/Interval.olean: $(CORE_LEAN_DIR)/Flow/Interval.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
+$(OLEAN_DIR)/Flow/Interval.olean: Flow/Interval.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
 
-$(OLEAN_DIR)/Flow/FiniteSum.olean: $(CORE_LEAN_DIR)/Flow/FiniteSum.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
+$(OLEAN_DIR)/Flow/FiniteSum.olean: Flow/FiniteSum.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
 
-$(OLEAN_DIR)/Flow/CholeskySDD.olean: $(CORE_LEAN_DIR)/Flow/CholeskySDD.lean $(OLEAN_DIR)/Flow/FiniteSum.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
+$(OLEAN_DIR)/Flow/CholeskySDD.olean: Flow/CholeskySDD.lean $(OLEAN_DIR)/Flow/FiniteSum.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
 
-$(OLEAN_DIR)/Flow/ParityCAR.olean: $(CORE_LEAN_DIR)/Flow/ParityCAR.lean | $(OLEAN_DIR)/Flow
-	$(LEAN_BIN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
+$(OLEAN_DIR)/Flow/ParityCAR.olean: Flow/ParityCAR.lean | $(OLEAN_DIR)/Flow
+	$(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
 
-$(OLEAN_DIR)/Flow/Math.olean: $(CORE_LEAN_DIR)/Flow/Math.lean $(OLEAN_DIR)/Flow/Core.olean $(OLEAN_DIR)/Flow/BitAlgebra.olean $(OLEAN_DIR)/Flow/Bundle.olean $(OLEAN_DIR)/Flow/Interval.olean $(OLEAN_DIR)/Flow/FiniteSum.olean $(OLEAN_DIR)/Flow/CholeskySDD.olean $(OLEAN_DIR)/Flow/ParityCAR.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(CORE_LEAN_DIR) -o $@ $<
+$(OLEAN_DIR)/Flow/Math.olean: Flow/Math.lean $(OLEAN_DIR)/Flow/Core.olean $(OLEAN_DIR)/Flow/BitAlgebra.olean $(OLEAN_DIR)/Flow/Bundle.olean $(OLEAN_DIR)/Flow/Interval.olean $(OLEAN_DIR)/Flow/FiniteSum.olean $(OLEAN_DIR)/Flow/CholeskySDD.olean $(OLEAN_DIR)/Flow/ParityCAR.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
 
-# --- Layer 1 (`sdk/lean`): Engineering Emitters, 512b Schema ABI & Morphism IR ---
+# --- SDK Lean Modules (Emitters, Schema ABI & Morphism IR) ---
 
-$(OLEAN_DIR)/Flow/Emit.olean: $(SDK_LEAN_DIR)/Flow/Emit.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(SDK_LEAN_DIR) -o $@ $<
+$(OLEAN_DIR)/Flow/Emit.olean: Flow/Emit.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
 
-$(OLEAN_DIR)/Flow/Schema.olean: $(SDK_LEAN_DIR)/Flow/Schema.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(SDK_LEAN_DIR) -o $@ $<
+$(OLEAN_DIR)/Flow/Schema.olean: Flow/Schema.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
 
-$(OLEAN_DIR)/Flow/Morphism.olean: $(SDK_LEAN_DIR)/Flow/Morphism.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(SDK_LEAN_DIR) -o $@ $<
+$(OLEAN_DIR)/Flow/Morphism.olean: Flow/Morphism.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
 
-$(OLEAN_DIR)/Flow/Canonical.olean: $(SDK_LEAN_DIR)/Flow/Canonical.lean $(OLEAN_DIR)/Flow/Morphism.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(SDK_LEAN_DIR) -o $@ $<
+$(OLEAN_DIR)/Flow/Canonical.olean: Flow/Canonical.lean $(OLEAN_DIR)/Flow/Morphism.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
 
-$(OLEAN_DIR)/Flow/Sdk.olean: $(SDK_LEAN_DIR)/Flow/Sdk.lean $(OLEAN_DIR)/Flow/Math.olean $(OLEAN_DIR)/Flow/Emit.olean $(OLEAN_DIR)/Flow/Schema.olean $(OLEAN_DIR)/Flow/Morphism.olean $(OLEAN_DIR)/Flow/Canonical.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(SDK_LEAN_DIR) -o $@ $<
+$(OLEAN_DIR)/Flow/Sdk.olean: Flow/Sdk.lean $(OLEAN_DIR)/Flow/Math.olean $(OLEAN_DIR)/Flow/Emit.olean $(OLEAN_DIR)/Flow/Schema.olean $(OLEAN_DIR)/Flow/Morphism.olean $(OLEAN_DIR)/Flow/Canonical.olean | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
 
-$(OLEAN_DIR)/Flow.olean: $(SDK_LEAN_DIR)/Flow.lean $(OLEAN_DIR)/Flow/Sdk.olean $(FLOW_SUB_OLEANS) | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(SDK_LEAN_DIR) -o $@ $<
+$(OLEAN_DIR)/Flow.olean: Flow.lean $(OLEAN_DIR)/Flow/Sdk.olean $(FLOW_SUB_OLEANS) | $(OLEAN_DIR)/Flow
+	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
 
 # --- Layer 0 C Ring-0 Objects (`-Icore` only; ZERO `-Isdk`) ---
 
@@ -139,6 +138,8 @@ define GATE0_ISOLATION_CHECKS
 		(echo "ERROR: host stdio.h or SEARU_H guard leaked into freestanding SDK header" >&2 && exit 1)
 	@! grep -Eiq '(^|[^a-zA-Z0-9])(Silicon|Quantum|Spatial|Market|TAIFEX|Sky130|Euv7|Sic800v|Flexbox|BeerLambert|Bloom|Hohfeld|Hume|Bilattice|Penumbra|straddle|posLots|netPnl|roundtripFriction|bidQ16|askQ16|maxQuote|kurtosis|contrast_ducking|GuardBatch|admitGuard)([^a-zA-Z0-9]|$$)' $(CORE_DIR)/*.h $(SDK_DIR)/*.h $(SDK_DIR)/*.c || \
 		(echo "ERROR: Domain-specific or domain-laundered identifier leaked into FLOW C core/sdk!" >&2 && exit 1)
+	@! grep -En 'IO\.|(:|→|->)[[:space:]]*IO\b|System\.FilePath|import Flow\.(Emit|Schema|Morphism|Canonical|Sdk)' $(CORE_LEAN_SRCS) || \
+		(echo "ERROR: IO or SDK import leaked into pure-math Flow/*.lean modules!" >&2 && exit 1)
 endef
 
 $(BUILD_DIR)/flow_ring0.o: $(CORE_DIR)/flow.h $(CORE_DIR)/flow_opt_params.h | $(BUILD_DIR)
@@ -335,7 +336,7 @@ install: $(ALL_DEPS)
 	install -m 644 $(SDK_DIR)/flow_obs_guard_ring0.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_obs_guard_ring0.h
 	install -m 644 $(BUILD_DIR)/libsearu.a $(DESTDIR)$(PREFIX)/lib/flow/libsearu.a
 	if [ -f $(OLEAN_DIR)/Flow.olean ]; then \
-		install -m 644 $(SDK_LEAN_DIR)/Flow.lean $(DESTDIR)$(PREFIX)/lib/flow/Flow.lean && \
+		install -m 644 Flow.lean $(DESTDIR)$(PREFIX)/lib/flow/Flow.lean && \
 		install -m 644 $(OLEAN_DIR)/Flow.olean $(DESTDIR)$(PREFIX)/lib/flow/Flow.olean && \
 		install -m 644 $(CORE_LEAN_SRCS) $(SDK_LEAN_SRCS) $(DESTDIR)$(PREFIX)/lib/flow/Flow/ && \
 		install -m 644 $(OLEAN_DIR)/Flow/*.olean $(DESTDIR)$(PREFIX)/lib/flow/Flow/; \
