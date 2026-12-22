@@ -1,14 +1,11 @@
 /* SPDX-License-Identifier: MIT */
 #include "flow_lat4_holonomy_ring0.h"
+#include "flow_obs_guard_ring0.h"
 #include "flow_prim.h"
-#include "flow_vm_ring0.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
-
-static flow_vm_t g_vm;
-static flow_vm_prog_t g_vm_prog;
 
 static int check_prim_cases(void) {
     uint8_t buf[16];
@@ -141,38 +138,44 @@ static int check_lat4_holonomy_cases(void) {
     return 0;
 }
 
-static int check_vm_cases(void) {
-    flow_vm_init(&g_vm, 64U);
-    flow_vm__zero(&g_vm_prog, sizeof(g_vm_prog));
-    if (!flow_vm_grant_cap(&g_vm, 0U, 1U, 0U, 16U, FLOW_CAP_R | FLOW_CAP_W | FLOW_CAP_G) ||
-        !flow_vm_attenuate_cap(&g_vm, 1U, 0U, 4U, 4U, FLOW_CAP_R) ||
-        flow_vm_attenuate_cap(&g_vm, 2U, 0U, 0U, 32U, FLOW_CAP_R) ||
-        flow_vm_attenuate_cap(&g_vm, 2U, 1U, 4U, 2U, FLOW_CAP_R)) {
-        return 63;
+static int check_obs_guard_cases(void) {
+    flow_guard_spec_t pool[FLOW_POLICY_NUM_GUARDS];
+    flow_policy_build_pool(pool);
+    uint32_t sel[2] = {4U, 12U};
+    if (pool[4].atom_a != 4U || pool[4].atom_b != 4U ||
+        pool[12].atom_a != 0U || pool[12].atom_b != 3U) {
+        return 60;
     }
-    g_vm_prog.insns[0] = (flow_vm_insn_t){FLOW_OP_MOVI, 0U, 0U, 0U, UINT64_C(40)};
-    g_vm_prog.insns[1] = (flow_vm_insn_t){FLOW_OP_MOVI, 1U, 0U, 0U, UINT64_C(2)};
-    g_vm_prog.insns[2] = (flow_vm_insn_t){FLOW_OP_ADD, 0U, 0U, 1U, UINT64_C(0)};
-    g_vm_prog.insns[3] = (flow_vm_insn_t){FLOW_OP_STORE_CAP, 0U, 0U, 0U, UINT64_C(4)};
-    g_vm_prog.insns[4] = (flow_vm_insn_t){FLOW_OP_LOAD_CAP, 2U, 1U, 0U, UINT64_C(4)};
-    g_vm_prog.insns[5] = (flow_vm_insn_t){FLOW_OP_EMIT, 0U, 2U, 0U, UINT64_C(0)};
-    g_vm_prog.insns[6] = (flow_vm_insn_t){FLOW_OP_HALT, 0U, 0U, 0U, UINT64_C(0)};
-    g_vm_prog.len = 7U;
-    flow_vm_run(&g_vm, &g_vm_prog, 64U);
-    if (g_vm.state.halted != 1U || g_vm.state.fault != FLOW_FAULT_NONE ||
-        g_vm.state.emit_len != 1U || g_vm.state.emit_log[0] != UINT64_C(42)) {
-        return 64;
+
+    flow_tool_event_t ev_ok = {0};
+    ev_ok.is_shell = 1U;
+    ev_ok.has_net_pipe = 0U;
+    ev_ok.has_secret_pat = 0U;
+
+    flow_tool_event_t ev_bad = ev_ok;
+    ev_bad.has_net_pipe = 1U;
+
+    if (!flow_policy_eval_chain(&ev_ok, pool, sel, 2U) ||
+        flow_policy_eval_chain(&ev_bad, pool, sel, 2U)) {
+        return 61;
     }
-    flow_vm_init(&g_vm, 16U);
-    flow_vm__zero(&g_vm_prog, sizeof(g_vm_prog));
-    if (!flow_vm_grant_cap(&g_vm, 0U, 1U, 0U, 8U, FLOW_CAP_R)) {
-        return 65;
-    }
-    g_vm_prog.insns[0] = (flow_vm_insn_t){FLOW_OP_STORE_CAP, 0U, 0U, 0U, UINT64_C(0)};
-    g_vm_prog.len = 1U;
-    flow_vm_run(&g_vm, &g_vm_prog, 16U);
-    if (g_vm.state.halted != 1U || g_vm.state.fault != FLOW_FAULT_CAP) {
-        return 66;
+
+    const flow_obs_guard_t guards[2] = {
+        {1U, 1U, 0U, 0U}, /* !(bit 1) */
+        {2U, 5U, 0U, 0U}  /* !(bit 2 && bit 5) */
+    };
+    const flow_obs_guard_t guards_alt[2] = {
+        {1U, 1U, 0U, 0U},
+        {2U, 6U, 0U, 0U}
+    };
+    uint64_t h1 = flow_obs_chain_hash_ring0(guards, 2U);
+    uint64_t h2 = flow_obs_chain_hash_ring0(guards_alt, 2U);
+
+    if (!flow_obs_eval_chain_ring0(UINT64_C(1) << 2U, guards, 2U) ||
+        flow_obs_eval_chain_ring0(UINT64_C(1) << 1U, guards, 2U) ||
+        flow_obs_eval_chain_ring0((UINT64_C(1) << 2U) | (UINT64_C(1) << 5U), guards, 2U) ||
+        h1 != flow_obs_chain_hash_ring0(guards, 2U) || h1 == h2) {
+        return 62;
     }
     return 0;
 }
@@ -186,10 +189,10 @@ int main(void) {
     if (rc_lat4 != 0) {
         return rc_lat4;
     }
-    int rc_vm = check_vm_cases();
-    if (rc_vm != 0) {
-        return rc_vm;
+    int rc_obs = check_obs_guard_cases();
+    if (rc_obs != 0) {
+        return rc_obs;
     }
-    printf("  [VM-LAT4-TEST] FLOW C17 Prim LE/FNV1a/SplitMix64 + Lat4 Holonomy + Ring-0 VM PASS\n");
+    printf("  [RING0-SDK-TEST] FLOW C17 Prim LE/FNV1a/SplitMix64 + Lat4 Holonomy + Obs Guard PASS\n");
     return 0;
 }

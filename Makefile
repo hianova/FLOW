@@ -134,7 +134,7 @@ endef
 define GATE0_ISOLATION_CHECKS
 	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H|searu_mc|SEARU_MC' $(CORE_DIR)/*.h || \
 		(echo "ERROR: stdio, #ifdef SEARU_H, or MC synthesizer leaked into core/*.h!" >&2 && exit 1)
-	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H' $(SDK_DIR)/flow_prim.h $(SDK_DIR)/flow_pod.h $(SDK_DIR)/flow_data_envelope.h $(SDK_DIR)/flow_sha256.h $(SDK_DIR)/flow_lat4_holonomy_ring0.h $(SDK_DIR)/flow_vm_ring0.h $(SDK_DIR)/flow_norm_ring0.h $(SDK_DIR)/flow_agent_guard_ring0.h $(SDK_DIR)/flow_obs_guard_ring0.h || \
+	@! grep -En '<stdio\.h>|#ifdef[[:space:]]+SEARU_H' $(SDK_DIR)/flow_prim.h $(SDK_DIR)/flow_pod.h $(SDK_DIR)/flow_data_envelope.h $(SDK_DIR)/flow_sha256.h $(SDK_DIR)/flow_lat4_holonomy_ring0.h $(SDK_DIR)/flow_obs_guard_ring0.h || \
 		(echo "ERROR: host stdio.h or SEARU_H guard leaked into freestanding SDK header" >&2 && exit 1)
 	@! grep -Eiq '(^|[^a-zA-Z0-9])(Silicon|Quantum|Spatial|Market|TAIFEX|Sky130|Euv7|Sic800v|Flexbox|BeerLambert|Bloom|Hohfeld|Hume|Bilattice|Penumbra|straddle|posLots|netPnl|roundtripFriction|bidQ16|askQ16|maxQuote|kurtosis|contrast_ducking|GuardBatch|admitGuard)([^a-zA-Z0-9]|$$)' $(CORE_DIR)/*.h $(SDK_DIR)/*.h $(SDK_DIR)/*.c || \
 		(echo "ERROR: Domain-specific or domain-laundered identifier leaked into FLOW C core/sdk!" >&2 && exit 1)
@@ -186,24 +186,6 @@ $(BUILD_DIR)/flow_lat4_holonomy_ring0.o: $(SDK_DIR)/flow_lat4_holonomy_ring0.h |
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(SDK_DIR) -x c -c - -o $@
 	$(call CHECK_RING0_PURE_GPR,$@)
 
-$(BUILD_DIR)/flow_vm_ring0.o: $(SDK_DIR)/flow_vm_ring0.h | $(BUILD_DIR)
-	printf '#include "flow_vm_ring0.h"\nint flow_vm_probe(flow_vm_t *vm, const flow_vm_prog_t *prog);\nint flow_vm_probe(flow_vm_t *vm, const flow_vm_prog_t *prog) { flow_vm_init(vm, 16U); bool ok1 = flow_vm_grant_cap(vm, 0U, 1U, 0U, 8U, FLOW_CAP_R | FLOW_CAP_W | FLOW_CAP_G); bool ok2 = flow_vm_attenuate_cap(vm, 1U, 0U, 2U, 4U, FLOW_CAP_R); flow_vm_run(vm, prog, 8U); return (ok1 && ok2) ? 1 : 0; }\n' | \
-		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(SDK_DIR) -x c -c - -o $@
-	$(call CHECK_RING0_PURE_GPR,$@)
-	@if [ -x "$(AUDITOR_BIN)" ]; then "$(AUDITOR_BIN)" asm $@ --ring0-gate --strict || exit 1; fi
-
-$(BUILD_DIR)/flow_norm_ring0_probe.o: $(SDK_DIR)/flow_norm_ring0.h | $(BUILD_DIR)
-	printf '#include "flow_norm_ring0.h"\nbool flow_norm_probe(const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap, flow_norm_stats_t *st);\nbool flow_norm_probe(const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap, flow_norm_stats_t *st) { uint32_t fmt = flow_sniff_format_ring0(in, in_len); return flow_scrub_text_ring0(in, in_len, fmt, out, out_cap, st); }\n' | \
-		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -Wconversion -I$(SDK_DIR) -x c -c - -o $@
-	$(call CHECK_RING0_PURE_GPR,$@)
-	@if [ -x "$(AUDITOR_BIN)" ]; then "$(AUDITOR_BIN)" asm $@ --ring0-gate --strict || exit 1; fi
-
-$(BUILD_DIR)/flow_agent_guard_ring0_probe.o: $(SDK_DIR)/flow_agent_guard_ring0.h $(SDK_DIR)/flow_vm_ring0.h $(SDK_DIR)/flow_sha256.h | $(BUILD_DIR)
-	printf '#include "flow_agent_guard_ring0.h"\nuint32_t flow_ag_probe(flow_ag_lease_t *l, flow_ag_lease_t *child, const flow_ag_hop_in_t *in, const uint8_t *p, size_t plen, flow_ag_hop_out_t *hout, flow_ag_vault_gate_out_t *vout);\nuint32_t flow_ag_probe(flow_ag_lease_t *l, flow_ag_lease_t *child, const flow_ag_hop_in_t *in, const uint8_t *p, size_t plen, flow_ag_hop_out_t *hout, flow_ag_vault_gate_out_t *vout) { flow_ag_lease_init(l, 10U, 1000ULL, 4096U, 0xFFU); (void)flow_ag_lease_attenuate(l, child, 5U, 500ULL, 2048U, 0x0FU); flow_ag_eval_hop_ring0(child, in, p, plen, hout); flow_ag_eval_vault_gate_ring0("src/*.c", "src/a.c", "valid change intent", p, plen, 100ULL, 120ULL, 80ULL, 0U, vout); return hout->violations | vout->violations; }\n' | \
-		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -Wconversion -I$(SDK_DIR) -x c -c - -o $@
-	$(call CHECK_RING0_PURE_GPR,$@)
-	@if [ -x "$(AUDITOR_BIN)" ]; then "$(AUDITOR_BIN)" asm $@ --ring0-gate --strict || exit 1; fi
-
 $(BUILD_DIR)/flow_obs_guard_ring0_probe.o: $(SDK_DIR)/flow_obs_guard_ring0.h $(SDK_DIR)/flow_prim.h | $(BUILD_DIR)
 	printf '#include "flow_obs_guard_ring0.h"\nbool flow_obs_probe(const flow_tool_event_t *ev, flow_guard_spec_t pool[FLOW_POLICY_NUM_GUARDS], const uint32_t *sel, uint32_t rounds, uint64_t feat_bits, const flow_obs_guard_t *guards, uint32_t n_guards, uint64_t *hash_out);\nbool flow_obs_probe(const flow_tool_event_t *ev, flow_guard_spec_t pool[FLOW_POLICY_NUM_GUARDS], const uint32_t *sel, uint32_t rounds, uint64_t feat_bits, const flow_obs_guard_t *guards, uint32_t n_guards, uint64_t *hash_out) { flow_policy_build_pool(pool); *hash_out = flow_obs_chain_hash_ring0(guards, n_guards); return flow_policy_eval_chain(ev, pool, sel, rounds) && flow_obs_eval_chain_ring0(feat_bits, guards, n_guards); }\n' | \
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -Wconversion -I$(SDK_DIR) -x c -c - -o $@
@@ -216,7 +198,7 @@ $(BUILD_DIR)/flow_pod_ring0.o: $(SDK_DIR)/flow_pod.h $(SDK_DIR)/flow_prim.h | $(
 	$(call CHECK_RING0_PURE_GPR,$@)
 	@if [ -x "$(AUDITOR_BIN)" ]; then "$(AUDITOR_BIN)" asm $@ --ring0-gate --strict || exit 1; fi
 
-ring0: $(BUILD_DIR)/flow_ring0.o $(BUILD_DIR)/searu_ring0.o $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/flow_cholesky_sdd_ring0.o $(BUILD_DIR)/flow_prim_ring0.o $(BUILD_DIR)/flow_data_envelope_ring0.o $(BUILD_DIR)/flow_sha256_ring0.o $(BUILD_DIR)/flow_lat4_holonomy_ring0.o $(BUILD_DIR)/flow_vm_ring0.o $(BUILD_DIR)/flow_norm_ring0_probe.o $(BUILD_DIR)/flow_agent_guard_ring0_probe.o $(BUILD_DIR)/flow_obs_guard_ring0_probe.o $(BUILD_DIR)/flow_pod_ring0.o
+ring0: $(BUILD_DIR)/flow_ring0.o $(BUILD_DIR)/searu_ring0.o $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/flow_cholesky_sdd_ring0.o $(BUILD_DIR)/flow_prim_ring0.o $(BUILD_DIR)/flow_data_envelope_ring0.o $(BUILD_DIR)/flow_sha256_ring0.o $(BUILD_DIR)/flow_lat4_holonomy_ring0.o $(BUILD_DIR)/flow_obs_guard_ring0_probe.o $(BUILD_DIR)/flow_pod_ring0.o
 	@rm -rf $(BUILD_DIR)/no_opt_probe && mkdir -p $(BUILD_DIR)/no_opt_probe && cp $(CORE_DIR)/flow.h $(BUILD_DIR)/no_opt_probe/
 	@if (cd $(BUILD_DIR)/no_opt_probe && printf '#include "flow.h"\n' | $(CC) -std=c17 -I. -x c -fsyntax-only - 2>/dev/null); then rm -rf $(BUILD_DIR)/no_opt_probe; echo "ERROR: flow.h silently compiled without flow_opt_params.h!" >&2; exit 1; fi
 	@rm -rf $(BUILD_DIR)/no_opt_probe
@@ -252,7 +234,7 @@ sdk-test: $(BUILD_DIR)/flow $(BUILD_DIR)/test_flow_sdk
 test-zero-lean: all ring0 sdk-test $(BUILD_DIR)/test_searu_verify
 	@echo "=== [Gate 0] Strict Layer Isolation (core vs sdk) & Anti-Domain-Laundering Gate ==="
 	$(GATE0_ISOLATION_CHECKS)
-	@echo "=== [Gate 2/3 Zero-Lean] SEARU Self-Verify, Lean POD ABI, VM/Lat4 & C++20 Probes ==="
+	@echo "=== [Gate 2/3 Zero-Lean] SEARU Self-Verify, Lean POD ABI, Ring-0 SDK & C++20 Probes ==="
 	@./$(BUILD_DIR)/flow --version | grep -q 'FLOW $(FLOW_VERSION)'
 	@./$(BUILD_DIR)/test_searu_verify
 	@mkdir -p $(BUILD_DIR)/ir_gate
@@ -268,14 +250,12 @@ test-zero-lean: all ring0 sdk-test $(BUILD_DIR)/test_searu_verify
 	@printf '#include "synth_pod_abi.h"\nuint32_t synth_pod_probe(const synth_header_t *h, const synth_frame_t *f);\nuint32_t synth_pod_probe(const synth_header_t *h, const synth_frame_t *f) { return h->seq_u32 + (uint32_t)f->samples[0] + SYNTH_POD_ABI_HASH_LO + SYNTH_POD_ABI_HASH_HI; }\n' | \
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(BUILD_DIR)/ir_gate -x c -c - -o $(BUILD_DIR)/ir_gate/synth_pod_ring0.o
 	$(call CHECK_RING0_PURE_GPR,$(BUILD_DIR)/ir_gate/synth_pod_ring0.o)
-	@printf '#include "flow_prim.h"\n#include "flow_data_envelope.h"\n#include "flow_sha256.h"\n#include "flow_pod.h"\n#include "flow_lat4_holonomy_ring0.h"\n#include "flow_vm_ring0.h"\n#include "flow_norm_ring0.h"\n#include "flow_agent_guard_ring0.h"\n#include "flow_obs_guard_ring0.h"\n#include "synth_pod_abi.h"\nint sdk_cpp20_probe(void) { return (int)sizeof(synth_header_t) + (int)sizeof(synth_frame_t) + (int)sizeof(flow_pod_spec_t) + (int)sizeof(flow_data_env_hdr_t) + (int)sizeof(flow_sha256_ctx_t) + (int)sizeof(flow_vm_t) + (int)sizeof(flow_norm_stats_t) + (int)sizeof(flow_ag_lease_t) + (int)sizeof(flow_obs_guard_t) + (int)flow_lat4_flip(1U) + (int)flow_z4_cycle3(1U, 2U, 3U); }\n' | \
+	@printf '#include "flow_prim.h"\n#include "flow_data_envelope.h"\n#include "flow_sha256.h"\n#include "flow_pod.h"\n#include "flow_lat4_holonomy_ring0.h"\n#include "flow_obs_guard_ring0.h"\n#include "synth_pod_abi.h"\nint sdk_cpp20_probe(void) { return (int)sizeof(synth_header_t) + (int)sizeof(synth_frame_t) + (int)sizeof(flow_pod_spec_t) + (int)sizeof(flow_data_env_hdr_t) + (int)sizeof(flow_sha256_ctx_t) + (int)sizeof(flow_obs_guard_t) + (int)flow_lat4_flip(1U) + (int)flow_z4_cycle3(1U, 2U, 3U); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -iquote $(SDK_DIR) -I$(BUILD_DIR)/ir_gate -c - -o $(BUILD_DIR)/ir_gate/cpp_sdk_probe.o
-	@$(CC) $(SEARU_LIB_CFLAGS) -fno-jump-tables -mstack-probe-size=65536 -I$(CORE_DIR) -I$(SDK_DIR) -c tests/test_flow_vm_lat4.c -o $(BUILD_DIR)/ir_gate/test_flow_vm_lat4.o
-	@! objdump -d $(BUILD_DIR)/ir_gate/test_flow_vm_lat4.o | grep -Eq '[[:space:]](blr|br|udiv|sdiv)[[:space:]]' || (echo "ERROR: Forbidden br/blr/div in test_flow_vm_lat4!" >&2 && exit 1)
-	@$(CC) $(SEARU_LIB_CFLAGS) $(BUILD_DIR)/ir_gate/test_flow_vm_lat4.o -o $(BUILD_DIR)/ir_gate/test_flow_vm_lat4
-	@$(BUILD_DIR)/ir_gate/test_flow_vm_lat4
-	@$(CC) $(CFLAGS) -Wconversion -iquote $(SDK_DIR) tests/test_flow_sdk_absorbed.c -o $(BUILD_DIR)/ir_gate/test_flow_sdk_absorbed
-	@$(BUILD_DIR)/ir_gate/test_flow_sdk_absorbed
+	@$(CC) $(SEARU_LIB_CFLAGS) -fno-jump-tables -mstack-probe-size=65536 -Wconversion -I$(CORE_DIR) -I$(SDK_DIR) -c tests/test_flow_ring0_sdk.c -o $(BUILD_DIR)/ir_gate/test_flow_ring0_sdk.o
+	@! objdump -d $(BUILD_DIR)/ir_gate/test_flow_ring0_sdk.o | grep -Eq '[[:space:]](blr|br|udiv|sdiv)[[:space:]]' || (echo "ERROR: Forbidden br/blr/div in test_flow_ring0_sdk!" >&2 && exit 1)
+	@$(CC) $(SEARU_LIB_CFLAGS) $(BUILD_DIR)/ir_gate/test_flow_ring0_sdk.o -o $(BUILD_DIR)/ir_gate/test_flow_ring0_sdk
+	@$(BUILD_DIR)/ir_gate/test_flow_ring0_sdk
 	@$(CC) $(CFLAGS) -Wconversion -DSYNTH_POD_ABI_HEADER=\"synth_pod_abi.h\" -iquote $(SDK_DIR) -I$(BUILD_DIR)/ir_gate tests/test_flow_pod.c -o $(BUILD_DIR)/ir_gate/test_flow_pod
 	@$(BUILD_DIR)/ir_gate/test_flow_pod
 	@if [ -x "$(AUDITOR_BIN)" ]; then $(MAKE) bug-check; else echo "  [Auditor-Bug] auditor not found, skipped"; fi
@@ -285,7 +265,7 @@ test-zero-lean: all ring0 sdk-test $(BUILD_DIR)/test_searu_verify
 
 bug-check:
 	@test -x "$(AUDITOR_BIN)" || (echo "ERROR: auditor not found at $(AUDITOR_BIN)" >&2 && exit 1)
-	@for f in $(SDK_DIR)/flow_cli.c tools/flow_self_opt.c tests/test_searu_verify.c tests/test_flow_pod.c tests/test_flow_sdk.c tests/test_flow_vm_lat4.c; do \
+	@for f in $(SDK_DIR)/flow_cli.c tools/flow_self_opt.c tests/test_searu_verify.c tests/test_flow_pod.c tests/test_flow_sdk.c tests/test_flow_ring0_sdk.c; do \
 		out="$$("$(AUDITOR_BIN)" bug --check-nsw --strict -DSEARU_EXPORT_RING0=1 -DSEARU_EXPORT_SOLVERS=1 -I$(CORE_DIR) -I$(SDK_DIR) "$$f")" || exit 1; \
 		printf '%s\n' "$$out" | grep -Eq 'compiled=1 skipped=0 .* findings=0$$' || (echo "ERROR: Auditor NSW check failed on $$f: $$out" >&2 && exit 1); \
 	done
@@ -307,9 +287,6 @@ install: $(ALL_DEPS)
 	install -m 644 $(SDK_DIR)/flow_data_envelope.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_data_envelope.h
 	install -m 644 $(SDK_DIR)/flow_sha256.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_sha256.h
 	install -m 644 $(SDK_DIR)/flow_lat4_holonomy_ring0.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_lat4_holonomy_ring0.h
-	install -m 644 $(SDK_DIR)/flow_vm_ring0.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_vm_ring0.h
-	install -m 644 $(SDK_DIR)/flow_norm_ring0.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_norm_ring0.h
-	install -m 644 $(SDK_DIR)/flow_agent_guard_ring0.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_agent_guard_ring0.h
 	install -m 644 $(SDK_DIR)/flow_obs_guard_ring0.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_obs_guard_ring0.h
 	install -m 644 $(BUILD_DIR)/libsearu.a $(DESTDIR)$(PREFIX)/lib/flow/libsearu.a
 	if [ -f $(OLEAN_DIR)/Flow.olean ]; then \
