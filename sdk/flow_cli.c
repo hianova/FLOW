@@ -1,7 +1,5 @@
 #include "flow.h"
 #include "searu.h"
-#include "flow_ir.h"
-#include "flow_ir_io.h"
 #include "flow_pod.h"
 
 #include <ctype.h>
@@ -13,8 +11,6 @@ static FLOW_ALIGN64 flow_cell g_arena[FLOW_ATLAS_MAX_CHARTS];
 static flow_pod_spec_t g_cli_pod;
 static char g_cli_src[131072];
 static char g_cli_emit[262144];
-static uint8_t g_arena_raw[262144];
-static uint8_t g_arena_wire[294912];
 
 static void fmt_q16(int64_t v, char out[32]) {
     bool neg = (v < 0);
@@ -385,21 +381,6 @@ static int cmd_run(const char *bundle_path) {
     return 0;
 }
 
-static bool cli_read_bin_file(const char *path, uint8_t *dst, size_t cap, size_t *out_len) {
-    FILE *fp = fopen(path, "rb");
-    if (!fp) {
-        return false;
-    }
-    size_t n = fread(dst, 1U, cap, fp);
-    bool at_eof = (fgetc(fp) == EOF);
-    fclose(fp);
-    if (!at_eof) {
-        return false;
-    }
-    *out_len = n;
-    return true;
-}
-
 static bool cli_read_text_file(const char *path, char *dst, size_t cap, size_t *out_len) {
     FILE *fp = fopen(path, "rb");
     if (!fp) {
@@ -417,56 +398,20 @@ static bool cli_read_text_file(const char *path, char *dst, size_t cap, size_t *
 }
 
 static bool cli_write_text_file(const char *path, const char *src, size_t len) {
+    if (!path || path[0] == '\0' || !src) {
+        return false;
+    }
     if (strcmp(path, "-") == 0) {
         size_t w = fwrite(src, 1U, len, stdout);
         return w == len;
     }
-    return flow_ir_write_bytes_file(path, (const uint8_t *)src, len);
-}
-
-static int cmd_arena(int argc, char **argv) {
-    if (argc != 5) {
-        fprintf(stderr, "Usage:\n  flow arena pack <in.bin> <out.flwa>\n"
-                        "  flow arena unpack <in.flwa> <out.bin>\n");
-        return 2;
+    FILE *fp = fopen(path, "wb");
+    if (!fp) {
+        return false;
     }
-    const char *sub = argv[2];
-    if (strcmp(sub, "pack") == 0) {
-        size_t in_len = 0U;
-        if (!cli_read_bin_file(argv[3], g_arena_raw, sizeof(g_arena_raw), &in_len)) {
-            fprintf(stderr, "arena pack: failed to read '%s'\n", argv[3]);
-            return 1;
-        }
-        size_t out_len = 0U;
-        if (!flow_arena_pack_bytes(g_arena_raw, in_len, g_arena_wire, sizeof(g_arena_wire),
-                                   &out_len) ||
-            !flow_ir_write_bytes_file(argv[4], g_arena_wire, out_len)) {
-            fprintf(stderr, "arena pack: failed on '%s' (len=%zu)\n", argv[3], in_len);
-            return 1;
-        }
-        printf("  [FLOW-ARENA-PACK] %s (%zu cells, %zu B) -> %s (%zu B)\n", argv[3], in_len >> 6U,
-               in_len, argv[4], out_len);
-        return 0;
-    }
-    if (strcmp(sub, "unpack") == 0) {
-        size_t in_len = 0U;
-        if (!cli_read_bin_file(argv[3], g_arena_wire, sizeof(g_arena_wire), &in_len)) {
-            fprintf(stderr, "arena unpack: failed to read '%s'\n", argv[3]);
-            return 1;
-        }
-        size_t out_len = 0U;
-        if (!flow_arena_unpack_bytes(g_arena_wire, in_len, g_arena_raw, sizeof(g_arena_raw),
-                                     &out_len) ||
-            !flow_ir_write_bytes_file(argv[4], g_arena_raw, out_len)) {
-            fprintf(stderr, "arena unpack: failed on '%s'\n", argv[3]);
-            return 1;
-        }
-        printf("  [FLOW-ARENA-UNPACK] %s (%zu B) -> %s (%zu cells, %zu B)\n", argv[3], in_len,
-               argv[4], out_len >> 6U, out_len);
-        return 0;
-    }
-    fprintf(stderr, "arena: unknown subcommand '%s'\n", sub);
-    return 2;
+    size_t w = fwrite(src, 1U, len, fp);
+    int cls = fclose(fp);
+    return w == len && cls == 0;
 }
 
 static void cli_pod_default_prefix(const char *path, char out[FLOW_POD_MAX_IDENT]) {
@@ -589,9 +534,7 @@ static void print_usage(FILE *fp) {
     fprintf(fp,
             "Usage:\n  flow verify <bundle.flow>\n  flow run <bundle.flow>\n"
             "  flow pod <check|hash> <in.lean>\n"
-            "  flow pod emit <c17|js|ts> <in.lean> <out> [--prefix <NAME>]\n"
-            "  flow arena pack <in.bin> <out.flwa>\n"
-            "  flow arena unpack <in.flwa> <out.bin>\n");
+            "  flow pod emit <c17|js|ts> <in.lean> <out> [--prefix <NAME>]\n");
 }
 
 int main(int argc, char **argv) {
@@ -605,9 +548,6 @@ int main(int argc, char **argv) {
     }
     if (argc >= 3 && strcmp(argv[1], "pod") == 0) {
         return cmd_pod(argc, argv);
-    }
-    if (argc >= 3 && strcmp(argv[1], "arena") == 0) {
-        return cmd_arena(argc, argv);
     }
     if (argc == 3 && strcmp(argv[1], "verify") == 0) {
         return cmd_verify(argv[2]);
