@@ -42,11 +42,6 @@ static inline uint64_t flow_splitmix64_next(uint64_t *state) {
     return z ^ (z >> 31U);
 }
 
-static inline double flow_splitmix64_unit(uint64_t *state) {
-    uint64_t r = flow_splitmix64_next(state) >> 11U;
-    return (double)r * (1.0 / 9007199254740992.0);
-}
-
 #ifdef __cplusplus
 }
 #endif

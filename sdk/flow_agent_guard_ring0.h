@@ -6,8 +6,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "flow_ledger_ring0.h"
 #include "flow_sha256.h"
+#include "flow_vm_ring0.h"
+
+#define FLOW_AG_WAL_CHAIN_SEED UINT64_C(0x4E4F444557414C31)
 
 #ifdef __cplusplus
 extern "C" {
@@ -17,7 +19,7 @@ extern "C" {
  * FLOW_AGENT_GUARD_RING0 — Freestanding Pure-GPR Agent Guard & Vault Gate
  * ============================================================================
  * Zero libc, zero heap, zero FPU/SIMD, zero hardware udiv/sdiv, zero indirect
- * branch. Absorbed from Anvil Ring-0 onto FLOW_LEDGER_RING0 + FLOW_SHA256.
+ * branch. Absorbed from Anvil Ring-0 onto FLOW_VM_RING0 + FLOW_SHA256.
  * ============================================================================ */
 
 /* Belnap B4 4-valued logic */
@@ -1090,7 +1092,7 @@ static inline void flow_ag_lease_init(flow_ag_lease_t *out,
     out->max_ctx_bytes = (max_ctx_bytes < 1024U) ? 1024U : max_ctx_bytes;
     out->tool_mask = tool_mask;
     uint8_t seed_bytes[8];
-    flow_ag__put_le64(seed_bytes, FLOW_WAL_CHAIN_SEED);
+    flow_ag__put_le64(seed_bytes, FLOW_AG_WAL_CHAIN_SEED);
     flow_sha256_ctx_t sctx;
     flow_sha256_init(&sctx);
     flow_sha256_update(&sctx, seed_bytes, sizeof(seed_bytes));

@@ -1,13 +1,11 @@
-#include "flow_gram_walsh_ring0.h"
 #include "flow_ir.h"
 #include "flow_ir_asm.h"
 #include "flow_ir_emit.h"
 #include "flow_ir_io.h"
 #include "flow_lat4_holonomy_ring0.h"
-#include "flow_ledger_ring0.h"
 #include "flow_schema.h"
 #include "flow_schema_emit.h"
-#include "flow_snf_ring0.h"
+#include "flow_vm_ring0.h"
 #include "flow_wire_pack.h"
 #include "synth_arena_abi.h"
 #include "synth_bundle_abi.h"
@@ -25,10 +23,8 @@ static flow_ir_prog_t g_bad;
 static uint8_t g_buf[FLOW_IR_MAX_FILE_BYTES];
 static uint8_t g_raw[SYNTH_BUNDLE_ABI_BUNDLE_BYTES];
 static flow_cell g_arena[SYNTH_BUNDLE_ABI_CHART_COUNT];
-static flow_snf_scratch_t g_snf_scratch;
-static flow_wal_t g_ledger_wal;
-static flow_vm_t g_ledger_vm;
-static flow_vm_prog_t g_ledger_prog;
+static flow_vm_t g_vm;
+static flow_vm_prog_t g_vm_prog;
 
 static void init_min_valid_prog(flow_ir_prog_t *p) {
     flow_ir_wire_zero(p, sizeof(*p));
@@ -467,8 +463,7 @@ int main(void) {
         return 32;
     }
 
-    /* Check 30: Compact "rec4" wire record + Ring-0 SNF/homology (RP^2 Z/2Z torsion & broken d^2)
-     */
+    /* Check 30: Compact "rec4" wire record */
     {
         static const uint32_t k_rec_magic = UINT32_C(0x31434552);
         flow_wire_rec4_t rec = {2U,  7U, 0x05U, 0U, {-123456789LL, 0LL, 42LL, INT64_MIN + 1LL},
@@ -497,84 +492,6 @@ int main(void) {
         if (flow_wire_rec4_decode(k_rec_magic, 1U, rbuf, rlen, &dec) ||
             flow_wire_rec4_decode(k_rec_magic, 1U, rbuf, rlen - 1U, &dec)) {
             return 36;
-        }
-
-        const int64_t rp2_d1[1] = {0};
-        const int64_t rp2_d2[1] = {2};
-        const uint32_t f_cnt[FLOW_CX_MAX_DIMS] = {1U, 1U, 1U, 0U, 0U};
-        const int64_t *const d_ptrs[4] = {rp2_d1, rp2_d2, NULL, NULL};
-        uint32_t csq = 0U, ep = 0U, tcnt = 0U;
-        int32_t ef = 0, eb = 0;
-        uint32_t betti[FLOW_CX_MAX_DIMS] = {0};
-        uint32_t tdim[FLOW_SNF_MAX_N] = {0};
-        uint64_t tord[FLOW_SNF_MAX_N] = {0};
-        if (flow_compute_homology_raw(2U, 16U, 16U, f_cnt, d_ptrs, &csq, &ep, &tcnt, &ef, &eb,
-                                      betti, tdim, tord, &g_snf_scratch) != 0 ||
-            csq != 1U || ep != 1U || ef != 1 || betti[0] != 1U || betti[1] != 0U ||
-            betti[2] != 0U || tcnt != 1U || tdim[0] != 1U || tord[0] != 2ULL) {
-            return 37;
-        }
-        const int64_t bad_d1[4] = {-1, 1, 1, -1};
-        const int64_t bad_d2[2] = {1, 0};
-        const uint32_t bad_f[FLOW_CX_MAX_DIMS] = {2U, 2U, 1U, 0U, 0U};
-        const int64_t *const bad_ptrs[4] = {bad_d1, bad_d2, NULL, NULL};
-        if (flow_compute_homology_raw(2U, 16U, 16U, bad_f, bad_ptrs, &csq, &ep, &tcnt, &ef, &eb,
-                                      betti, tdim, tord, &g_snf_scratch) != 0 ||
-            csq != 0U) {
-            return 38;
-        }
-    }
-
-    /* Check 31: Pure-GPR Gram congruence (U^T Q U) & FWHT (bent 0x0356, parity 0x6996, n=1..6) */
-    {
-        static const int64_t q3[9] = {2, -2, 0, -2, 4, 2, 0, 2, 6};
-        static const int64_t u3[9] = {1, 2, -1, 0, 1, 3, -2, 1, 1};
-        static const int64_t v3[3] = {3, -2, 5};
-        flow_gram_res_t gr;
-        if (flow_gram_congruence_i128(3U, q3, u3, v3, &gr) != 0 || gr.n != 3U || gr.q_sym != 1U ||
-            gr.q_even != 1U || gr.g_sym != 1U || gr.g_even != 1U || gr.congruence_ok != 1U ||
-            gr.lhs != gr.rhs || gr.lhs == 0) {
-            return 39;
-        }
-        static const int64_t q_odd_asym[4] = {1, 2, 0, 2};
-        static const int64_t u_id2[4] = {1, 0, 0, 1};
-        static const int64_t v2[2] = {1, 2};
-        if (flow_gram_congruence_i128(2U, q_odd_asym, u_id2, v2, &gr) != 0 || gr.q_sym != 0U ||
-            gr.q_even != 0U || gr.g_sym != 0U || gr.g_even != 0U || gr.congruence_ok != 1U ||
-            gr.lhs != gr.rhs) {
-            return 40;
-        }
-        if (flow_gram_congruence_i128(0U, q3, u3, v3, &gr) == 0 ||
-            flow_gram_congruence_i128(FLOW_GRAM_MAX_N + 1U, q3, u3, v3, &gr) == 0 ||
-            flow_gram_congruence_i128(3U, NULL, u3, v3, &gr) == 0) {
-            return 41;
-        }
-
-        int32_t bw[16], pw[16], w6[64];
-        int32_t bmax = 0, pmax = 0, max6 = 0;
-        uint64_t bpars = 0ULL, bu2 = 0ULL, ppars = 0ULL, pu2 = 0ULL, pars6 = 0ULL, u2_6 = 0ULL;
-        if (flow_fwht_u64_tt(4U, UINT64_C(0x0356), bw, &bmax, &bpars, &bu2) != 0 || bmax != 4 ||
-            bpars != UINT64_C(256) || bu2 != UINT64_C(4096)) {
-            return 42;
-        }
-        for (uint32_t i = 0U; i < 16U; ++i) {
-            int32_t av = (bw[i] < 0) ? -bw[i] : bw[i];
-            if (av != 4) {
-                return 43;
-            }
-        }
-        if (flow_fwht_u64_tt(4U, UINT64_C(0x6996), pw, &pmax, &ppars, &pu2) != 0 || pmax != 16 ||
-            ppars != UINT64_C(256) || pu2 != UINT64_C(65536) || pw[15] != 16) {
-            return 44;
-        }
-        if (flow_fwht_u64_tt(6U, UINT64_C(0x8777788878887888), w6, &max6, &pars6, &u2_6) != 0 ||
-            max6 != 8 || pars6 != UINT64_C(4096) || u2_6 != UINT64_C(262144)) {
-            return 45;
-        }
-        if (flow_fwht_u64_tt(0U, UINT64_C(0), w6, &max6, &pars6, &u2_6) == 0 ||
-            flow_fwht_u64_tt(7U, UINT64_C(0), w6, &max6, &pars6, &u2_6) == 0 ||
-            flow_fwht_u64_tt(4U, UINT64_C(0), NULL, &max6, &pars6, &u2_6) == 0) {
-            return 46;
         }
     }
 
@@ -733,76 +650,40 @@ int main(void) {
         }
     }
 
-    /* Check 40: Pure-GPR Anti-Replay Wire, WAL/Merkle & Capability Micro-VM */
+    /* Check 40: Pure-GPR Capability Micro-VM (grant, execute, attenuate, fault) */
     {
-        uint64_t sk = flow_session_derive_key(UINT64_C(0x1122334455667788), 1U, 2U, UINT64_C(0xA1),
-                                              UINT64_C(0xB2), 1U, UINT8_C(1), UINT8_C(1));
-        flow_replay_win_t tx_win, rx_win;
-        flow_replay_win_init(&rx_win, 1U);
-        (void)tx_win;
-        uint8_t payload[4] = {UINT8_C(0xDE), UINT8_C(0xAD), UINT8_C(0xBE), UINT8_C(0xEF)};
-        uint8_t frame[FLOW_LEDGER_WIRE_HDR_BYTES + 16U];
-        uint8_t out_p[16];
-        size_t out_len = 0U;
-        uint64_t seq_out = UINT64_C(0);
-        size_t flen = flow_wire_frame_encode(sk, 1U, UINT64_C(1), UINT8_C(1), UINT8_C(1), payload,
-                                             4U, frame, sizeof(frame));
-        if (flen != FLOW_LEDGER_WIRE_HDR_BYTES + 4U ||
-            !flow_wire_frame_decode_verify(sk, &rx_win, frame, flen, out_p, sizeof(out_p),
-                                           &out_len, &seq_out) ||
-            out_len != 4U || seq_out != UINT64_C(1) || out_p[0] != UINT8_C(0xDE) ||
-            flow_wire_frame_decode_verify(sk, &rx_win, frame, flen, out_p, sizeof(out_p),
-                                          &out_len, &seq_out)) {
-            return 57;
-        }
-        frame[FLOW_LEDGER_WIRE_HDR_BYTES - 1U] ^= UINT8_C(1);
-        if (flow_wire_frame_decode_verify(sk, &rx_win, frame, flen, out_p, sizeof(out_p), &out_len,
-                                          &seq_out)) {
-            return 58;
-        }
-
-        flow_wal_init(&g_ledger_wal);
-        if (!flow_wal_append_data(&g_ledger_wal, 1U, 3U, UINT64_C(999)) ||
-            !flow_wal_append_commit(&g_ledger_wal, 1U) ||
-            !flow_wal_append_data(&g_ledger_wal, 2U, 3U, UINT64_C(777))) {
-            return 59;
-        }
-        uint64_t pages[FLOW_WAL_PAGE_COUNT];
-        uint32_t rec_txs = 0U;
-        uint64_t root64 = UINT64_C(0);
-        if (flow_wal_recover(&g_ledger_wal, g_ledger_wal.len, UINT32_MAX, UINT64_C(0), pages,
-                             &rec_txs, &root64) != 3U ||
-            rec_txs != 1U || pages[3] != UINT64_C(999)) {
-            return 60;
-        }
-        uint8_t mroot[32];
-        flow_merkle_proof_t mproof;
-        flow_merkle_root64(pages, mroot);
-        if (!flow_merkle_proof64(pages, 3U, &mproof) ||
-            !flow_merkle_verify_proof64(&mproof, mroot)) {
-            return 61;
-        }
-        mproof.leaf_val ^= UINT64_C(1);
-        if (flow_merkle_verify_proof64(&mproof, mroot)) {
-            return 62;
-        }
-
-        flow_vm_init(&g_ledger_vm, 64U);
-        flow_ledger__zero(&g_ledger_prog, sizeof(g_ledger_prog));
-        if (!flow_vm_grant_cap(&g_ledger_vm, 0U, 1U, 0U, 16U, FLOW_CAP_R | FLOW_CAP_W)) {
+        flow_vm_init(&g_vm, 64U);
+        flow_vm__zero(&g_vm_prog, sizeof(g_vm_prog));
+        if (!flow_vm_grant_cap(&g_vm, 0U, 1U, 0U, 16U, FLOW_CAP_R | FLOW_CAP_W | FLOW_CAP_G) ||
+            !flow_vm_attenuate_cap(&g_vm, 1U, 0U, 4U, 4U, FLOW_CAP_R) ||
+            flow_vm_attenuate_cap(&g_vm, 2U, 0U, 0U, 32U, FLOW_CAP_R) ||
+            flow_vm_attenuate_cap(&g_vm, 2U, 1U, 4U, 2U, FLOW_CAP_R)) {
             return 63;
         }
-        g_ledger_prog.insns[0] = (flow_vm_insn_t){FLOW_OP_MOVI, 0U, 0U, 0U, UINT64_C(40)};
-        g_ledger_prog.insns[1] = (flow_vm_insn_t){FLOW_OP_MOVI, 1U, 0U, 0U, UINT64_C(2)};
-        g_ledger_prog.insns[2] = (flow_vm_insn_t){FLOW_OP_ADD, 0U, 0U, 1U, UINT64_C(0)};
-        g_ledger_prog.insns[3] = (flow_vm_insn_t){FLOW_OP_STORE_CAP, 0U, 0U, 0U, UINT64_C(4)};
-        g_ledger_prog.insns[4] = (flow_vm_insn_t){FLOW_OP_EMIT, 0U, 0U, 0U, UINT64_C(0)};
-        g_ledger_prog.insns[5] = (flow_vm_insn_t){FLOW_OP_HALT, 0U, 0U, 0U, UINT64_C(0)};
-        g_ledger_prog.len = 6U;
-        flow_vm_run(&g_ledger_vm, &g_ledger_prog, 64U);
-        if (g_ledger_vm.state.halted != 1U || g_ledger_vm.state.fault != FLOW_FAULT_NONE ||
-            g_ledger_vm.state.emit_len != 1U || g_ledger_vm.state.emit_log[0] != UINT64_C(42)) {
+        g_vm_prog.insns[0] = (flow_vm_insn_t){FLOW_OP_MOVI, 0U, 0U, 0U, UINT64_C(40)};
+        g_vm_prog.insns[1] = (flow_vm_insn_t){FLOW_OP_MOVI, 1U, 0U, 0U, UINT64_C(2)};
+        g_vm_prog.insns[2] = (flow_vm_insn_t){FLOW_OP_ADD, 0U, 0U, 1U, UINT64_C(0)};
+        g_vm_prog.insns[3] = (flow_vm_insn_t){FLOW_OP_STORE_CAP, 0U, 0U, 0U, UINT64_C(4)};
+        g_vm_prog.insns[4] = (flow_vm_insn_t){FLOW_OP_LOAD_CAP, 2U, 1U, 0U, UINT64_C(4)};
+        g_vm_prog.insns[5] = (flow_vm_insn_t){FLOW_OP_EMIT, 0U, 2U, 0U, UINT64_C(0)};
+        g_vm_prog.insns[6] = (flow_vm_insn_t){FLOW_OP_HALT, 0U, 0U, 0U, UINT64_C(0)};
+        g_vm_prog.len = 7U;
+        flow_vm_run(&g_vm, &g_vm_prog, 64U);
+        if (g_vm.state.halted != 1U || g_vm.state.fault != FLOW_FAULT_NONE ||
+            g_vm.state.emit_len != 1U || g_vm.state.emit_log[0] != UINT64_C(42)) {
             return 64;
+        }
+        /* Out-of-bounds write through attenuated read-only cap must fault with FLOW_FAULT_CAP */
+        flow_vm_init(&g_vm, 16U);
+        flow_vm__zero(&g_vm_prog, sizeof(g_vm_prog));
+        if (!flow_vm_grant_cap(&g_vm, 0U, 1U, 0U, 8U, FLOW_CAP_R)) {
+            return 65;
+        }
+        g_vm_prog.insns[0] = (flow_vm_insn_t){FLOW_OP_STORE_CAP, 0U, 0U, 0U, UINT64_C(0)};
+        g_vm_prog.len = 1U;
+        flow_vm_run(&g_vm, &g_vm_prog, 16U);
+        if (g_vm.state.halted != 1U || g_vm.state.fault != FLOW_FAULT_CAP) {
+            return 66;
         }
     }
     return 0;
