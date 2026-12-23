@@ -215,6 +215,11 @@ $(BUILD_DIR)/test_searu_verify: tests/test_searu_verify.c $(CORE_DIR)/flow.h $(C
 	@! nm -u $@ | grep -Eq '(^|[^A-Za-z0-9_])(_?malloc|_?calloc|_?realloc|_?free|_?strtod|_?strtof|_?atof)(@|$$)' || \
 		(echo "ERROR: Heap or float symbol leaked into test_searu_verify!" && nm -u $@ && exit 1)
 
+$(BUILD_DIR)/test_flow_props: tests/test_flow_props.c $(CORE_DIR)/flow.h $(CORE_DIR)/searu.h $(CORE_DIR)/flow_opt_params.h $(BUILD_DIR)/libsearu.a | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -mgeneral-regs-only -fsanitize=signed-integer-overflow,shift,bounds,null,return,unreachable -fsanitize-trap=all -DSEARU_EXPORT_RING0=1 -DSEARU_EXPORT_SOLVERS=1 -I$(CORE_DIR) tests/test_flow_props.c $(BUILD_DIR)/libsearu.a -o $@
+	@! nm -u $@ | grep -Eq '(^|[^A-Za-z0-9_])(_?malloc|_?calloc|_?realloc|_?free|_?strtod|_?strtof|_?atof|__u?divti3|__u?modti3)(@|$$)' || \
+		(echo "ERROR: Heap, float, or divti3 symbol leaked into test_flow_props!" && nm -u $@ && exit 1)
+
 $(BUILD_DIR)/flow_self_opt: tools/flow_self_opt.c $(CORE_DIR)/flow.h $(CORE_DIR)/searu.h $(CORE_DIR)/flow_opt_params.h $(BUILD_DIR)/libsearu.a | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -mgeneral-regs-only -fsanitize=signed-integer-overflow,shift,bounds,null,return,unreachable -fsanitize-trap=all -DSEARU_EXPORT_RING0=1 -DSEARU_EXPORT_SOLVERS=1 -I$(CORE_DIR) tools/flow_self_opt.c $(BUILD_DIR)/libsearu.a -o $@
 	@! nm -u $@ | grep -Eq '(^|[^A-Za-z0-9_])(_?malloc|_?calloc|_?realloc|_?free|_?strtod|_?strtof|_?atof)(@|$$)' || \
@@ -231,12 +236,13 @@ sdk-test: $(BUILD_DIR)/flow $(BUILD_DIR)/test_flow_sdk
 	@echo "=== [Gate 4] Pure-C17 Layer-1 SDK Verification (FLWA Data Envelope) ==="
 	@./$(BUILD_DIR)/test_flow_sdk
 
-test-zero-lean: all ring0 sdk-test $(BUILD_DIR)/test_searu_verify
+test-zero-lean: all ring0 sdk-test $(BUILD_DIR)/test_searu_verify $(BUILD_DIR)/test_flow_props
 	@echo "=== [Gate 0] Strict Layer Isolation (core vs sdk) & Anti-Domain-Laundering Gate ==="
 	$(GATE0_ISOLATION_CHECKS)
-	@echo "=== [Gate 2/3 Zero-Lean] SEARU Self-Verify, Lean POD ABI, Ring-0 SDK & C++20 Probes ==="
+	@echo "=== [Gate 2/3 Zero-Lean] SEARU Self-Verify, Algebraic Properties, Lean POD ABI, Ring-0 SDK & C++20 Probes ==="
 	@./$(BUILD_DIR)/flow --version | grep -q 'FLOW $(FLOW_VERSION)'
 	@./$(BUILD_DIR)/test_searu_verify
+	@./$(BUILD_DIR)/test_flow_props
 	@mkdir -p $(BUILD_DIR)/ir_gate
 	@printf '#include "flow.h"\n#include "flow_cholesky_sdd.h"\n#include "searu.h"\nint core_cpp20_probe(void) { flow_cell c = {0}; return (int)sizeof(c) + (int)sizeof(searu_result); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_core_probe.o
@@ -265,11 +271,11 @@ test-zero-lean: all ring0 sdk-test $(BUILD_DIR)/test_searu_verify
 
 bug-check:
 	@test -x "$(AUDITOR_BIN)" || (echo "ERROR: auditor not found at $(AUDITOR_BIN)" >&2 && exit 1)
-	@for f in $(SDK_DIR)/flow_cli.c tools/flow_self_opt.c tests/test_searu_verify.c tests/test_flow_pod.c tests/test_flow_sdk.c tests/test_flow_ring0_sdk.c; do \
+	@for f in $(SDK_DIR)/flow_cli.c tools/flow_self_opt.c tests/test_searu_verify.c tests/test_flow_props.c tests/test_flow_pod.c tests/test_flow_sdk.c tests/test_flow_ring0_sdk.c; do \
 		out="$$("$(AUDITOR_BIN)" bug --check-nsw --strict -DSEARU_EXPORT_RING0=1 -DSEARU_EXPORT_SOLVERS=1 -I$(CORE_DIR) -I$(SDK_DIR) "$$f")" || exit 1; \
 		printf '%s\n' "$$out" | grep -Eq 'compiled=1 skipped=0 .* findings=0$$' || (echo "ERROR: Auditor NSW check failed on $$f: $$out" >&2 && exit 1); \
 	done
-	@echo "  [Auditor-Bug] 6/6 Layer-1 C files passed --check-nsw --strict (findings=0)"
+	@echo "  [Auditor-Bug] 7/7 Layer-1 C files passed --check-nsw --strict (findings=0)"
 
 test: test-zero-lean
 
