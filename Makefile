@@ -41,9 +41,6 @@ FLOW_SUB_OLEANS := $(CORE_OLEANS)
 
 .DEFAULT_GOAL := all
 ALL_DEPS := $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/flow
-ifeq ($(LEAN),true)
-ALL_DEPS += $(OLEAN_DIR)/Flow.olean
-endif
 
 .PHONY: all lean ring0 sdk-test self-opt bug-check test test-zero-lean verify install uninstall clean
 
@@ -156,6 +153,12 @@ $(BUILD_DIR)/flow_cholesky_sdd_ring0.o: $(CORE_DIR)/flow_cholesky_sdd.h $(CORE_D
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(CORE_DIR) -x c -c - -o $@
 	$(call CHECK_RING0_PURE_GPR,$@)
 
+$(BUILD_DIR)/flow_fixed128_ring0.o: $(CORE_DIR)/flow_fixed128_ring0.h | $(BUILD_DIR)
+	printf '#include "flow_fixed128_ring0.h"\nflow_f128_i64 flow_fixed128_probe(flow_f128_u64 nhi, flow_f128_u64 nlo, flow_f128_u64 dhi, flow_f128_u64 dlo, flow_f128_i64 a, flow_f128_i64 b, flow_f128_i32 x, flow_f128_i32 y);\nflow_f128_i64 flow_fixed128_probe(flow_f128_u64 nhi, flow_f128_u64 nlo, flow_f128_u64 dhi, flow_f128_u64 dlo, flow_f128_i64 a, flow_f128_i64 b, flow_f128_i32 x, flow_f128_i32 y) { flow_u128_pair_t rem; flow_u128_pair_t q = flow_udiv128_ring0(flow_u128_make(nhi, nlo), flow_u128_make(dhi, dlo), &rem); flow_f128_u64 sq = flow_isqrt128_ring0(q); return (flow_f128_i64)(sq ^ rem.lo) ^ flow_q16_add_sat_i64(a, b) ^ flow_q16_sub_sat_i64(a, b) ^ flow_q16_mul_sat_i64(a, b) ^ flow_q16_mul_round_sat_i64(a, b) ^ flow_q16_div_sat_i64(a, b) ^ flow_q16_div_round_sat_i64(a, b) ^ flow_q16_sqrt_sat_i64(a) ^ (flow_f128_i64)flow_q16_mul_sat_i32(x, y) ^ (flow_f128_i64)flow_q16_mul_round_sat_i32(x, y) ^ (flow_f128_i64)flow_q16_div_sat_i32(x, y) ^ (flow_f128_i64)flow_q16_div_round_sat_i32(x, y); }\n' | \
+		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -Wconversion -I$(CORE_DIR) -x c -c - -o $@
+	$(call CHECK_RING0_PURE_GPR,$@)
+	@if [ -x "$(AUDITOR_BIN)" ]; then "$(AUDITOR_BIN)" asm $@ --ring0-gate --strict || exit 1; fi
+
 $(BUILD_DIR)/flow_sha256_ring0.o: $(SDK_DIR)/flow_sha256.h | $(BUILD_DIR)
 	printf '#include "flow_sha256.h"\nvoid flow_sha_probe(const void *d, size_t len, char out[65]);\nvoid flow_sha_probe(const void *d, size_t len, char out[65]) { flow_sha256_bytes_hex(d, len, out); }\n' | \
 		$(CC) $(FREESTANDING_CFLAGS) -UFLOW_EXPORT_KERNEL -fno-jump-tables -I$(SDK_DIR) -x c -c - -o $@
@@ -178,7 +181,7 @@ $(BUILD_DIR)/flow_pod_ring0.o: $(SDK_DIR)/flow_pod.h $(SDK_DIR)/flow_prim.h | $(
 	$(call CHECK_RING0_PURE_GPR,$@)
 	@if [ -x "$(AUDITOR_BIN)" ]; then "$(AUDITOR_BIN)" asm $@ --ring0-gate --strict || exit 1; fi
 
-ring0: $(BUILD_DIR)/flow_ring0.o $(BUILD_DIR)/searu_ring0.o $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/flow_cholesky_sdd_ring0.o $(BUILD_DIR)/flow_prim_ring0.o $(BUILD_DIR)/flow_data_envelope_ring0.o $(BUILD_DIR)/flow_sha256_ring0.o $(BUILD_DIR)/flow_lat4_holonomy_ring0.o $(BUILD_DIR)/flow_obs_guard_ring0_probe.o $(BUILD_DIR)/flow_pod_ring0.o
+ring0: $(BUILD_DIR)/flow_ring0.o $(BUILD_DIR)/searu_ring0.o $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/flow_cholesky_sdd_ring0.o $(BUILD_DIR)/flow_fixed128_ring0.o $(BUILD_DIR)/flow_prim_ring0.o $(BUILD_DIR)/flow_data_envelope_ring0.o $(BUILD_DIR)/flow_sha256_ring0.o $(BUILD_DIR)/flow_lat4_holonomy_ring0.o $(BUILD_DIR)/flow_obs_guard_ring0_probe.o $(BUILD_DIR)/flow_pod_ring0.o
 	@rm -rf $(BUILD_DIR)/no_opt_probe && mkdir -p $(BUILD_DIR)/no_opt_probe && cp $(CORE_DIR)/flow.h $(BUILD_DIR)/no_opt_probe/
 	@if (cd $(BUILD_DIR)/no_opt_probe && printf '#include "flow.h"\n' | $(CC) -std=c17 -I. -x c -fsyntax-only - 2>/dev/null); then rm -rf $(BUILD_DIR)/no_opt_probe; echo "ERROR: flow.h silently compiled without flow_opt_params.h!" >&2; exit 1; fi
 	@rm -rf $(BUILD_DIR)/no_opt_probe
@@ -216,15 +219,23 @@ sdk-test: $(BUILD_DIR)/flow $(BUILD_DIR)/test_flow_sdk
 	@echo "=== [Gate 4] Pure-C17 Layer-1 SDK Verification (FLWA Data Envelope) ==="
 	@./$(BUILD_DIR)/test_flow_sdk
 
-test-zero-lean: all ring0 sdk-test $(BUILD_DIR)/test_searu_verify $(BUILD_DIR)/test_flow_props
+$(BUILD_DIR)/test_flow_fixed128_ring0: tests/test_flow_fixed128_ring0.c $(CORE_DIR)/flow_fixed128_ring0.h | $(BUILD_DIR)
+	$(CC) $(SEARU_LIB_CFLAGS) -fno-jump-tables -Wconversion -I$(CORE_DIR) tests/test_flow_fixed128_ring0.c -o $@
+	@! nm -u $@ | grep -Eq '(^|[^A-Za-z0-9_])(_?malloc|_?calloc|_?realloc|_?free|_?strtod|_?strtof|_?atof|__u?divti3|__u?modti3)(@|$$)' || \
+		(echo "ERROR: Heap, float, or divti3 symbol leaked into test_flow_fixed128_ring0!" && nm -u $@ && exit 1)
+
+test-zero-lean: all ring0 sdk-test $(BUILD_DIR)/test_searu_verify $(BUILD_DIR)/test_flow_props $(BUILD_DIR)/test_flow_fixed128_ring0
 	@echo "=== [Gate 0] Strict Layer Isolation (core vs sdk) & Anti-Domain-Laundering Gate ==="
 	$(GATE0_ISOLATION_CHECKS)
 	@echo "=== [Gate 2/3 Zero-Lean] SEARU Self-Verify, Algebraic Properties, Lean POD ABI, Ring-0 SDK & C++20 Probes ==="
 	@./$(BUILD_DIR)/flow --version | grep -q 'FLOW $(FLOW_VERSION)'
 	@./$(BUILD_DIR)/test_searu_verify
 	@./$(BUILD_DIR)/test_flow_props
+	@./$(BUILD_DIR)/test_flow_fixed128_ring0
 	@mkdir -p $(BUILD_DIR)/ir_gate
-	@printf '#include "flow.h"\n#include "flow_cholesky_sdd.h"\n#include "searu.h"\nint core_cpp20_probe(void) { flow_cell c = {0}; return (int)sizeof(c) + (int)sizeof(searu_result); }\n' | \
+	@printf '#include "flow_fixed128_ring0.h"\nint fixed128_cpp20_probe(void) { flow_u128_pair_t r; flow_u128_pair_t q = flow_udiv128_ring0(flow_u128_make(0ULL, 100ULL), flow_u128_make(0ULL, 7ULL), &r); return (int)q.lo + (int)r.lo + (int)flow_isqrt128_ring0(q) + (int)flow_q16_mul_sat_i64(65536, 65536) + (int)flow_q16_div_sat_i64(65536, 65536); }\n' | \
+		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Wconversion -Werror -iquote $(CORE_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_fixed128_probe.o
+	@printf '#include "flow.h"\n#include "flow_cholesky_sdd.h"\n#include "flow_fixed128_ring0.h"\n#include "searu.h"\nint core_cpp20_probe(void) { flow_cell c = {0}; return (int)sizeof(c) + (int)sizeof(searu_result) + (int)sizeof(flow_u128_pair_t); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(CORE_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_core_probe.o
 	@printf '#include "flow_prim.h"\n#include "flow_data_envelope.h"\nint wire_cpp20_probe(void) { uint8_t b[8] = {0}; flow_write_le64(b, UINT64_C(42)); return (int)flow_read_le64(b) + (int)sizeof(flow_data_env_hdr_t); }\n' | \
 		$(CXX) -x c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -iquote $(SDK_DIR) -c - -o $(BUILD_DIR)/ir_gate/cpp_wire_probe.o
@@ -251,11 +262,11 @@ test-zero-lean: all ring0 sdk-test $(BUILD_DIR)/test_searu_verify $(BUILD_DIR)/t
 
 bug-check:
 	@test -x "$(AUDITOR_BIN)" || (echo "ERROR: auditor not found at $(AUDITOR_BIN)" >&2 && exit 1)
-	@for f in $(SDK_DIR)/flow_cli.c tools/flow_self_opt.c tests/test_searu_verify.c tests/test_flow_props.c tests/test_flow_pod.c tests/test_flow_sdk.c tests/test_flow_ring0_sdk.c; do \
+	@for f in $(SDK_DIR)/flow_cli.c tools/flow_self_opt.c tests/test_searu_verify.c tests/test_flow_props.c tests/test_flow_fixed128_ring0.c tests/test_flow_pod.c tests/test_flow_sdk.c tests/test_flow_ring0_sdk.c; do \
 		out="$$("$(AUDITOR_BIN)" bug --check-nsw --strict -DSEARU_EXPORT_RING0=1 -DSEARU_EXPORT_SOLVERS=1 -I$(CORE_DIR) -I$(SDK_DIR) "$$f")" || exit 1; \
 		printf '%s\n' "$$out" | grep -Eq 'compiled=1 skipped=0 .* findings=0$$' || (echo "ERROR: Auditor NSW check failed on $$f: $$out" >&2 && exit 1); \
 	done
-	@echo "  [Auditor-Bug] 7/7 Layer-1 C files passed --check-nsw --strict (findings=0)"
+	@echo "  [Auditor-Bug] 8/8 Layer-1 C files passed --check-nsw --strict (findings=0)"
 
 test: test-zero-lean
 
@@ -267,6 +278,7 @@ install: $(ALL_DEPS)
 	install -m 644 $(CORE_DIR)/flow_opt_params.h $(DESTDIR)$(PREFIX)/include/flow/core/flow_opt_params.h
 	install -m 644 $(CORE_DIR)/flow.h $(DESTDIR)$(PREFIX)/include/flow/core/flow.h
 	install -m 644 $(CORE_DIR)/flow_cholesky_sdd.h $(DESTDIR)$(PREFIX)/include/flow/core/flow_cholesky_sdd.h
+	install -m 644 $(CORE_DIR)/flow_fixed128_ring0.h $(DESTDIR)$(PREFIX)/include/flow/core/flow_fixed128_ring0.h
 	install -m 644 $(CORE_DIR)/searu.h $(DESTDIR)$(PREFIX)/include/flow/core/searu.h
 	install -m 644 $(SDK_DIR)/flow_prim.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_prim.h
 	install -m 644 $(SDK_DIR)/flow_pod.h $(DESTDIR)$(PREFIX)/include/flow/sdk/flow_pod.h
