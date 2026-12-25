@@ -8,7 +8,7 @@ CXX := clang++
 endif
 LEAN ?= false
 LEAN_BIN ?= $(if $(filter true false,$(LEAN)),lean,$(if $(LEAN),$(LEAN),lean))
-AUDITOR_BIN ?= $(shell command -v auditor 2>/dev/null || echo $(HOME)/.local/bin/auditor)
+AUDITOR_BIN ?= $(firstword $(wildcard ../Auditor/build/auditor) $(shell command -v auditor 2>/dev/null) $(HOME)/.local/bin/auditor)
 PREFIX ?= /usr/local
 
 CORE_DIR := core
@@ -42,7 +42,7 @@ FLOW_SUB_OLEANS := $(CORE_OLEANS)
 .DEFAULT_GOAL := all
 ALL_DEPS := $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/flow
 
-.PHONY: all lean ring0 sdk-test self-opt bug-check test test-zero-lean verify install uninstall clean
+.PHONY: all lean ring0 sdk-test self-opt bug-check refine-verify test test-zero-lean verify install uninstall clean
 
 all: $(ALL_DEPS)
 
@@ -268,9 +268,28 @@ bug-check:
 	done
 	@echo "  [Auditor-Bug] 8/8 Layer-1 C files passed --check-nsw --strict (findings=0)"
 
+REFINE_FIXED128_SPEC := Flow/Fixed128Spec.lean
+REFINE_FIXED128_SRC := tests/refine_fixed128_wrappers.c
+REFINE_FIXED128_FNS := \
+	wrap_flow_q16_add_sat_i64 \
+	wrap_flow_q16_sub_sat_i64 \
+	wrap_flow_fixed128_abs_i64 \
+	wrap_flow_fixed128_abs_i32 \
+	wrap_flow_q16_mul_sat_i32 \
+	wrap_flow_q16_mul_round_sat_i32
+
+refine-verify: $(REFINE_FIXED128_SPEC) $(REFINE_FIXED128_SRC) $(CORE_DIR)/flow_fixed128_ring0.h
+	@test -x "$(AUDITOR_BIN)" || (echo "ERROR: auditor not found at $(AUDITOR_BIN)" >&2 && exit 1)
+	$(LEAN_BIN) -DwarningAsError=true $(REFINE_FIXED128_SPEC)
+	"$(AUDITOR_BIN)" lean --pure-init --no-olean --strict $(REFINE_FIXED128_SPEC)
+	@for fn in $(REFINE_FIXED128_FNS); do \
+		"$(AUDITOR_BIN)" refine $(REFINE_FIXED128_SRC) --fn "$$fn" --spec $(REFINE_FIXED128_SPEC) --opt O2 -I$(CORE_DIR) --strict || exit 1; \
+	done
+	@echo "  [Auditor-Refine] 6/6 Ring-0 fixed128 kernels verified bit-exact vs Lean 4 (-O2 --strict)"
+
 test: test-zero-lean
 
-verify: test-zero-lean
+verify: test-zero-lean refine-verify
 
 install: $(ALL_DEPS)
 	mkdir -p $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/include/flow/core $(DESTDIR)$(PREFIX)/include/flow/sdk $(DESTDIR)$(PREFIX)/lib/flow/Flow
