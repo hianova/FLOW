@@ -32,15 +32,12 @@ SEARU_LIB_CFLAGS := -std=c17 -mgeneral-regs-only \
                     -Wall -Wextra -Wpedantic -Wundef -Wmissing-prototypes -Werror -O2
 
 CORE_LEAN_NAMES := Core BitAlgebra Bundle Interval FiniteSum CholeskySDD ParityCAR Math
-SDK_LEAN_NAMES := Emit Schema Morphism Canonical Sdk
 
 CORE_LEAN_SRCS := $(patsubst %,Flow/%.lean,$(CORE_LEAN_NAMES))
-SDK_LEAN_SRCS := $(patsubst %,Flow/%.lean,$(SDK_LEAN_NAMES))
-ALL_LEAN_SRCS := $(CORE_LEAN_SRCS) $(SDK_LEAN_SRCS) Flow.lean
+ALL_LEAN_SRCS := $(CORE_LEAN_SRCS) Flow.lean
 
 CORE_OLEANS := $(patsubst %,$(OLEAN_DIR)/Flow/%.olean,$(CORE_LEAN_NAMES))
-SDK_OLEANS := $(patsubst %,$(OLEAN_DIR)/Flow/%.olean,$(SDK_LEAN_NAMES))
-FLOW_SUB_OLEANS := $(CORE_OLEANS) $(SDK_OLEANS)
+FLOW_SUB_OLEANS := $(CORE_OLEANS)
 
 .DEFAULT_GOAL := all
 ALL_DEPS := $(BUILD_DIR)/libsearu.a $(BUILD_DIR)/flow
@@ -86,24 +83,7 @@ $(OLEAN_DIR)/Flow/ParityCAR.olean: Flow/ParityCAR.lean | $(OLEAN_DIR)/Flow
 $(OLEAN_DIR)/Flow/Math.olean: Flow/Math.lean $(OLEAN_DIR)/Flow/Core.olean $(OLEAN_DIR)/Flow/BitAlgebra.olean $(OLEAN_DIR)/Flow/Bundle.olean $(OLEAN_DIR)/Flow/Interval.olean $(OLEAN_DIR)/Flow/FiniteSum.olean $(OLEAN_DIR)/Flow/CholeskySDD.olean $(OLEAN_DIR)/Flow/ParityCAR.olean | $(OLEAN_DIR)/Flow
 	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
 
-# --- SDK Lean Modules (Emitters, Schema ABI & Morphism IR) ---
-
-$(OLEAN_DIR)/Flow/Emit.olean: Flow/Emit.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
-
-$(OLEAN_DIR)/Flow/Schema.olean: Flow/Schema.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
-
-$(OLEAN_DIR)/Flow/Morphism.olean: Flow/Morphism.lean $(OLEAN_DIR)/Flow/Core.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
-
-$(OLEAN_DIR)/Flow/Canonical.olean: Flow/Canonical.lean $(OLEAN_DIR)/Flow/Morphism.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
-
-$(OLEAN_DIR)/Flow/Sdk.olean: Flow/Sdk.lean $(OLEAN_DIR)/Flow/Math.olean $(OLEAN_DIR)/Flow/Emit.olean $(OLEAN_DIR)/Flow/Schema.olean $(OLEAN_DIR)/Flow/Morphism.olean $(OLEAN_DIR)/Flow/Canonical.olean | $(OLEAN_DIR)/Flow
-	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
-
-$(OLEAN_DIR)/Flow.olean: Flow.lean $(OLEAN_DIR)/Flow/Sdk.olean $(FLOW_SUB_OLEANS) | $(OLEAN_DIR)/Flow
+$(OLEAN_DIR)/Flow.olean: Flow.lean $(OLEAN_DIR)/Flow/Math.olean $(FLOW_SUB_OLEANS) | $(OLEAN_DIR)/Flow
 	LEAN_PATH=$(OLEAN_DIR) $(LEAN_BIN) -DwarningAsError=true --root=$(LEAN_ROOT) -o $@ $<
 
 # --- Layer 0 C Ring-0 Objects (`-Icore` only; ZERO `-Isdk`) ---
@@ -298,7 +278,7 @@ install: $(ALL_DEPS)
 	if [ -f $(OLEAN_DIR)/Flow.olean ]; then \
 		install -m 644 Flow.lean $(DESTDIR)$(PREFIX)/lib/flow/Flow.lean && \
 		install -m 644 $(OLEAN_DIR)/Flow.olean $(DESTDIR)$(PREFIX)/lib/flow/Flow.olean && \
-		install -m 644 $(CORE_LEAN_SRCS) $(SDK_LEAN_SRCS) $(DESTDIR)$(PREFIX)/lib/flow/Flow/ && \
+		install -m 644 $(CORE_LEAN_SRCS) $(DESTDIR)$(PREFIX)/lib/flow/Flow/ && \
 		install -m 644 $(OLEAN_DIR)/Flow/*.olean $(DESTDIR)$(PREFIX)/lib/flow/Flow/; \
 	fi
 

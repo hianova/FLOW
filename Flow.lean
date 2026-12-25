@@ -1,8 +1,9 @@
 /-
-  FLOW v11.0.0 — Unified Layer 0 + Layer 1 Umbrella (`import Flow`)
+  FLOW v11.0.0 — Pure-Math Umbrella (`import Flow`)
   ==============================================================================
-  Re-exports `Flow.Sdk` (Layer 0 `Flow.Math` + Layer 1 `Emit`/`Schema`/`Morphism`/
-  `Canonical`). Domain formalizations reside in their own hubs
-  (`PHY/gauge/lean/PhyGauge`, `CHEM/lean/MolecularBundle.lean`).
+  Re-exports `Flow.Math` (`Core`, `BitAlgebra`, `Bundle`, `Interval`,
+  `FiniteSum`, `CholeskySDD`, `ParityCAR`). Legacy `.fir` / `Morphism` /
+  `Schema` / `Emit` / `Canonical` IR layers have been retired in favor of
+  the zero-`.olean` flat POD ABI (`flow pod`).
 -/
-import Flow.Sdk
+import Flow.Math

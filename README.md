@@ -18,9 +18,8 @@ Freestanding Ring-0 primitives, Pure-`Init` Lean 4 flat POD ABI compiler, shared
 - `sdk/flow_cli.c` → `build/flow` — Pure-C17 zero-heap CLI (`pod`, `verify`, `run`)
 
 ### 3. Lean 4 Modules (`Flow.lean`, `Flow/*.lean`)
-Standard single-level Lean 4 root matching `INFO/Info/`, `MATH/Math/`, and `SOUND/Sound/` (opt-in `.olean` build via `make lean`):
-- Pure-`Init` mathematics (statically isolated from `IO` and SDK imports by `GATE0_ISOLATION_CHECKS`): `Core`, `BitAlgebra`, `Bundle`, `Interval`, `FiniteSum`, `CholeskySDD`, `ParityCAR`, `Math`
-- Downstream engineering modules: `Emit`, `Schema`, `Morphism`, `Canonical`, `Sdk`
+Standard single-level pure-math Lean 4 root matching `INFO/Info/`, `MATH/Math/`, and `SOUND/Sound/` (opt-in `.olean` build via `make lean`):
+- Pure-`Init` mathematics (statically isolated from `IO` by `GATE0_ISOLATION_CHECKS`): `Core`, `BitAlgebra`, `Bundle`, `Interval`, `FiniteSum`, `CholeskySDD`, `ParityCAR`, `Math`
 
 ### Tests (`tests/`)
 - `tests/test_searu_verify.c` — Layer 0 `flow.h` / `searu.h` self-verification
